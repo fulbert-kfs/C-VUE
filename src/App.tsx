@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { CodeEditor } from './components/CodeEditor';
 import { ConsoleOutput } from './components/ConsoleOutput';
 import { Controls } from './components/Controls';
@@ -32,7 +32,6 @@ import {
 
 type Theme = 'light' | 'dark';
 type VisualMode = 'structure' | 'memory';
-type WindowId = 'editor' | 'visual' | 'console' | 'inspector';
 type PositionSets = Record<string, NodePositions>;
 
 const EMPTY_POSITIONS: NodePositions = {};
@@ -179,8 +178,11 @@ export default function App() {
   const [cursorLine, setCursorLine] = useState(1);
   const [dialog, setDialog] = useState<'examples' | 'help' | null>(null);
   const [toast, setToast] = useState('');
-  const [collapsed, setCollapsed] = useState<Set<WindowId>>(() => new Set());
+  const [panelsOpen, setPanelsOpen] = useState(false);
+  const [visualOpen, setVisualOpen] = useState(false);
   const [positionSets, setPositionSets] = useState<PositionSets>(readPositionSets);
+  const visualDrawerRef = useRef<HTMLDivElement | null>(null);
+  const wasVisualOpen = useRef(false);
 
   const activeFile = useMemo<WorkspaceFile | null>(() => {
     const active = workspace.activeId ? findEntry(workspace.entries, workspace.activeId) : null;
@@ -209,6 +211,15 @@ export default function App() {
       setSelectedEntryId(null);
     }
   }, [workspace.entries, selectedEntryId]);
+
+  useEffect(() => {
+    if (visualOpen) {
+      visualDrawerRef.current?.querySelector<HTMLButtonElement>('.window-box-close')?.focus();
+    } else if (wasVisualOpen.current) {
+      document.querySelector<HTMLButtonElement>('.menu-view-button')?.focus();
+    }
+    wasVisualOpen.current = visualOpen;
+  }, [visualOpen]);
 
   useEffect(() => {
     setStepIndex(0);
@@ -268,8 +279,33 @@ export default function App() {
     setStepIndex(0);
   }, []);
 
+  const toggleBreakpoint = useCallback((line: number) => {
+    setBreakpoints((current) => {
+      const next = new Set(current);
+      if (next.has(line)) next.delete(line);
+      else next.add(line);
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key === 'F9') {
+        if (event.target instanceof Element && event.target.closest('.cm-editor')) return;
+        event.preventDefault();
+        toggleBreakpoint(cursorLine);
+        return;
+      }
+      if (event.altKey && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === 'j') {
+        event.preventDefault();
+        setPanelsOpen((current) => !current);
+        return;
+      }
+      if (event.key === 'Escape' && visualOpen && !dialog) {
+        event.preventDefault();
+        setVisualOpen(false);
+        return;
+      }
       const target = event.target;
       if (target instanceof Element && target.closest('.cm-editor')) return;
       if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
@@ -288,16 +324,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [togglePlay, stepForward, stepBack, reset]);
-
-  const toggleBreakpoint = useCallback((line: number) => {
-    setBreakpoints((current) => {
-      const next = new Set(current);
-      if (next.has(line)) next.delete(line);
-      else next.add(line);
-      return next;
-    });
-  }, []);
+  }, [togglePlay, stepForward, stepBack, reset, toggleBreakpoint, cursorLine, visualOpen, dialog]);
 
   const updateCode = useCallback((next: string) => {
     const id = activeFile?.id;
@@ -441,6 +468,12 @@ export default function App() {
       case 'reset':
         reset();
         break;
+      case 'panels':
+        setPanelsOpen((current) => !current);
+        break;
+      case 'visualization':
+        setVisualOpen((current) => !current);
+        break;
       case 'theme':
         setTheme((current) => current === 'light' ? 'dark' : 'light');
         break;
@@ -449,15 +482,6 @@ export default function App() {
         break;
     }
   }, [copyCode, downloadCode, togglePlay, stepForward, stepBack, reset, createEntry, selectedEntryId, workspace.entries]);
-
-  const toggleWindow = useCallback((id: WindowId) => {
-    setCollapsed((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }, []);
 
   const handleNodeMove = useCallback((nodeId: string, position: Point) => {
     setPositionSets((current) => {
@@ -482,16 +506,36 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <MenuBar theme={theme} onAction={handleMenuAction} running={playing} />
+      <MenuBar
+        theme={theme}
+        onAction={handleMenuAction}
+        running={playing}
+        panelsOpen={panelsOpen}
+        visualOpen={visualOpen}
+      />
 
       <main className="desktop">
-        <div className="workspace">
+        <div
+          className={`workspace ${panelsOpen ? 'has-side-panels' : ''}`}
+          inert={visualOpen}
+          aria-hidden={visualOpen || undefined}
+        >
+          {panelsOpen ? (
+            <MacWindow
+              title="Inspecteur · état courant"
+              className="inspector-window side-panel panel-left"
+              closeLabel="Masquer les panneaux"
+              onToggleCollapse={() => setPanelsOpen(false)}
+            >
+              <Inspector step={step} />
+            </MacWindow>
+          ) : null}
+
           <MacWindow
             title={`Éditeur · ${activeFile?.name ?? 'programme.c'}`}
             className="editor-window"
             active
-            collapsed={collapsed.has('editor')}
-            onToggleCollapse={() => toggleWindow('editor')}
+            hideCloseButton
             toolbar={
               <div className="editor-toolbar">
                 <label htmlFor="example-select">Exemple</label>
@@ -505,16 +549,6 @@ export default function App() {
                     <option key={example.id} value={example.id}>{example.title}</option>
                   ))}
                 </select>
-                <button
-                  type="button"
-                  className="pixel-button breakpoint-button"
-                  onClick={() => toggleBreakpoint(cursorLine)}
-                  aria-pressed={breakpoints.has(cursorLine)}
-                  title="Point d’arrêt sur la ligne du curseur"
-                >
-                  Point d’arrêt · ligne {cursorLine}
-                </button>
-                <span className="toolbar-hint">Cliquez dans la marge pour poser un point</span>
               </div>
             }
           >
@@ -546,111 +580,117 @@ export default function App() {
                 />
                 <div className="editor-status">
                   <span>{code.split('\n').length} lignes</span>
+                  <span>Ligne {cursorLine}</span>
                   <span>{breakpoints.size} point(s) d’arrêt</span>
-                  <span>⌘↵ exécuter · F9 arrière · F10 avant</span>
+                  <span>⌘↵ exécuter · Alt+J panneaux · F9 arrière · F10 avant</span>
                 </div>
               </div>
             </div>
           </MacWindow>
 
-          <MacWindow
-            title="Visualisation · mémoire"
-            className="visual-window"
-            active
-            collapsed={collapsed.has('visual')}
-            onToggleCollapse={() => toggleWindow('visual')}
-            toolbar={
-              <div className="visual-toolbar">
-                <div className="view-switch" role="group" aria-label="Mode de visualisation">
-                  <button type="button" aria-pressed={visualMode === 'structure'} onClick={() => setVisualMode('structure')}>Structure</button>
-                  <button type="button" aria-pressed={visualMode === 'memory'} onClick={() => setVisualMode('memory')}>Mémoire</button>
-                </div>
-                <span className="scene-summary">{scene.summary}</span>
-                <div className="zoom-control" role="group" aria-label="Zoom de la visualisation">
-                  <span className="zoom-label">Zoom</span>
-                  <button
-                    type="button"
-                    className="zoom-button"
-                    onClick={() => setZoom((current) => stepZoom(current, -1))}
-                    disabled={zoom === ZOOM_STEPS[0]}
-                    aria-label="Zoom arrière"
-                  >
-                    -
-                  </button>
-                  <span className="zoom-value" aria-live="polite">{formatZoom(zoom)}</span>
-                  <button
-                    type="button"
-                    className="zoom-button"
-                    onClick={() => setZoom((current) => stepZoom(current, 1))}
-                    disabled={zoom === ZOOM_STEPS[ZOOM_STEPS.length - 1]}
-                    aria-label="Zoom avant"
-                  >
-                    +
-                  </button>
-                  <button
-                    type="button"
-                    className="zoom-reset"
-                    onClick={() => setZoom(DEFAULT_ZOOM)}
-                    disabled={zoom === DEFAULT_ZOOM}
-                    aria-label="Réinitialiser le zoom"
-                  >
-                    100 %
-                  </button>
-                </div>
-              </div>
-            }
-          >
-            <Controls
-              index={safeIndex}
-              total={steps.length}
-              playing={playing}
-              speed={speed}
-              onPlayPause={togglePlay}
-              onStep={stepForward}
-              onStepBack={stepBack}
-              onReset={reset}
-              onSeek={(index) => { setPlaying(false); setStepIndex(index); }}
-              onSpeed={setSpeed}
-            />
-            <div
-              className="visual-body"
-              style={{ '--visual-zoom': zoom } as CSSProperties}
-              role={visualMode === 'memory' && zoom > 1 ? 'region' : undefined}
-              tabIndex={visualMode === 'memory' && zoom > 1 ? 0 : undefined}
-              aria-label={visualMode === 'memory' && zoom > 1 ? 'Zone de carte mémoire défilante' : undefined}
+          {panelsOpen ? (
+            <MacWindow
+              title="Sortie · console"
+              className="console-window side-panel panel-right"
+              closeLabel="Masquer les panneaux"
+              onToggleCollapse={() => setPanelsOpen(false)}
             >
-              {visualMode === 'structure'
-                ? (
-                  <StructureView
-                    scene={scene}
-                    canvas={baseScene}
-                    zoom={zoom}
-                    onNodeMove={handleNodeMove}
-                    onResetLayout={resetLayout}
-                  />
-                )
-                : <MemoryMap step={step} history={steps} />}
-            </div>
-          </MacWindow>
-
-          <MacWindow
-            title="Sortie · console"
-            className="console-window"
-            collapsed={collapsed.has('console')}
-            onToggleCollapse={() => toggleWindow('console')}
-          >
-            <ConsoleOutput output={step.output} />
-          </MacWindow>
-
-          <MacWindow
-            title="Inspecteur · état courant"
-            className="inspector-window"
-            collapsed={collapsed.has('inspector')}
-            onToggleCollapse={() => toggleWindow('inspector')}
-          >
-            <Inspector step={step} />
-          </MacWindow>
+              <ConsoleOutput output={step.output} />
+            </MacWindow>
+          ) : null}
         </div>
+
+        {visualOpen ? (
+          <div className="visual-layer">
+            <button
+              type="button"
+              className="visual-scrim"
+              aria-label="Fermer la visualisation"
+              onClick={() => setVisualOpen(false)}
+            />
+            <aside className="visual-drawer" ref={visualDrawerRef} aria-label="Visualisation de la mémoire">
+              <MacWindow
+                title="Visualisation · mémoire"
+                className="visual-window"
+                active
+                closeLabel="Masquer la visualisation"
+                onToggleCollapse={() => setVisualOpen(false)}
+                toolbar={
+                  <div className="visual-toolbar">
+                    <div className="view-switch" role="group" aria-label="Mode de visualisation">
+                      <button type="button" aria-pressed={visualMode === 'structure'} onClick={() => setVisualMode('structure')}>Structure</button>
+                      <button type="button" aria-pressed={visualMode === 'memory'} onClick={() => setVisualMode('memory')}>Mémoire</button>
+                    </div>
+                    <span className="scene-summary">{scene.summary}</span>
+                    <div className="zoom-control" role="group" aria-label="Zoom de la visualisation">
+                      <span className="zoom-label">Zoom</span>
+                      <button
+                        type="button"
+                        className="zoom-button"
+                        onClick={() => setZoom((current) => stepZoom(current, -1))}
+                        disabled={zoom === ZOOM_STEPS[0]}
+                        aria-label="Zoom arrière"
+                      >
+                        -
+                      </button>
+                      <span className="zoom-value" aria-live="polite">{formatZoom(zoom)}</span>
+                      <button
+                        type="button"
+                        className="zoom-button"
+                        onClick={() => setZoom((current) => stepZoom(current, 1))}
+                        disabled={zoom === ZOOM_STEPS[ZOOM_STEPS.length - 1]}
+                        aria-label="Zoom avant"
+                      >
+                        +
+                      </button>
+                      <button
+                        type="button"
+                        className="zoom-reset"
+                        onClick={() => setZoom(DEFAULT_ZOOM)}
+                        disabled={zoom === DEFAULT_ZOOM}
+                        aria-label="Réinitialiser le zoom"
+                      >
+                        100 %
+                      </button>
+                    </div>
+                  </div>
+                }
+              >
+                <Controls
+                  index={safeIndex}
+                  total={steps.length}
+                  playing={playing}
+                  speed={speed}
+                  onPlayPause={togglePlay}
+                  onStep={stepForward}
+                  onStepBack={stepBack}
+                  onReset={reset}
+                  onSeek={(index) => { setPlaying(false); setStepIndex(index); }}
+                  onSpeed={setSpeed}
+                />
+                <div
+                  className="visual-body"
+                  style={{ '--visual-zoom': zoom } as CSSProperties}
+                  role={visualMode === 'memory' && zoom > 1 ? 'region' : undefined}
+                  tabIndex={visualMode === 'memory' && zoom > 1 ? 0 : undefined}
+                  aria-label={visualMode === 'memory' && zoom > 1 ? 'Zone de carte mémoire défilante' : undefined}
+                >
+                  {visualMode === 'structure'
+                    ? (
+                      <StructureView
+                        scene={scene}
+                        canvas={baseScene}
+                        zoom={zoom}
+                        onNodeMove={handleNodeMove}
+                        onResetLayout={resetLayout}
+                      />
+                    )
+                    : <MemoryMap step={step} history={steps} />}
+                </div>
+              </MacWindow>
+            </aside>
+          </div>
+        ) : null}
       </main>
 
       {dialog === 'examples' ? (
@@ -682,8 +722,18 @@ export default function App() {
               <dt>F10</dt><dd>Pas suivant</dd>
               <dt>F9</dt><dd>Pas précédent</dd>
               <dt>F8</dt><dd>Réinitialiser</dd>
+              <dt>Alt+J</dt><dd>Afficher ou masquer les panneaux latéraux</dd>
+              <dt>Clic dans la marge du code</dt><dd>Poser ou retirer un point d’arrêt sur la ligne</dd>
+              <dt>⌘ / Ctrl + F9</dt><dd>Basculer le point d’arrêt sur la ligne du curseur</dd>
               <dt>Flèches sur un nœud</dt><dd>Déplacer d’un point de la grille</dd>
             </dl>
+            <h3>Espace de travail</h3>
+            <p>
+              L'éditeur occupe tout l'écran. Le bouton en haut à droite ouvre la visualisation dans un
+              volet latéral, que l'on referme avec le même bouton, avec la croix du volet, avec
+              Échap ou en cliquant hors du volet. Alt+J affiche l'inspecteur à gauche et la console
+              à droite autour de l'éditeur.
+            </p>
             <h3>Fichiers et dossiers</h3>
             <p>
               L'explorateur à gauche de l'éditeur contient les six exemples. Sélectionnez un dossier,

@@ -22,8 +22,9 @@ npx vitest run
 
 ## Ce que contient l'atelier
 
-- Éditeur CodeMirror avec coloration C, autocomplétion et points d'arrêt dans la marge.
+- Éditeur CodeMirror plein écran avec coloration C, autocomplétion et points d'arrêt posés directement dans la marge du code, comme dans VSCode.
 - Explorateur de fichiers intégré : dossiers imbriqués, fichiers C, création dans le dossier sélectionné, renommage et suppression, avec les six exemples fournis dans le dossier `Exemples`.
+- Disposition VSCode : `Alt+J` affiche l'inspecteur à gauche et la console à droite autour de l'éditeur. Le bouton en haut à droite ouvre la visualisation dans un volet latéral refermable.
 - Exécution pas à pas avec lecture automatique, vitesse réglable, marche arrière et timeline complète.
 - Vue Structure pour les listes, arbres et tableaux, avec nœuds déplaçables sur une grille magnétique qui refuse les chevauchements. Vue Mémoire en fiches séparées par région, avec adresses, noms de variables, champs lisibles et cibles des pointeurs. Zoom de 50 % à 200 % sur le dessin central, avec retour à 100 %, légende de taille fixe et défilement horizontal du dessin agrandi.
 - Explications françaises à chaque étape et console de sortie.
@@ -51,6 +52,9 @@ Une syntaxe non prise en charge produit un message en français sur la ligne con
 | `F10` | Étape suivante |
 | `F9` | Étape précédente |
 | `F8` | Réinitialiser |
+| `Mod+F9` | Poser ou retirer un point d'arrêt sur la ligne du curseur |
+| `Alt+J` | Afficher ou masquer les panneaux latéraux |
+| `Échap` | Fermer le volet de visualisation |
 | `Flèches` sur un nœud du schéma | Déplacer d'un point de la grille |
 | `Maj + flèches` sur un nœud | Déplacer de quatre points |
 | `Flèches` dans l'explorateur | Parcourir l'arborescence |

@@ -84,6 +84,23 @@ const highlightField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 });
 
+function breakpointGutter(set: Set<number>, onToggle: (line: number) => void): Extension {
+  return gutter({
+    class: 'cm-breakpointGutter',
+    lineMarker: (view, line) => {
+      const number = view.state.doc.lineAt(line.from).number;
+      return new BreakpointMarker(number, set.has(number));
+    },
+    domEventHandlers: {
+      mousedown: (view, line, event) => {
+        event.preventDefault();
+        onToggle(view.state.doc.lineAt(line.from).number);
+        return true;
+      },
+    },
+  });
+}
+
 class BreakpointMarker extends GutterMarker {
   constructor(readonly line: number, readonly enabled: boolean) {
     super();
@@ -97,7 +114,7 @@ class BreakpointMarker extends GutterMarker {
     const element = document.createElement('span');
     element.className = `breakpoint-mark ${this.enabled ? 'is-set' : ''}`;
     element.dataset.line = String(this.line);
-    element.title = `Ligne ${this.line}`;
+    element.title = this.enabled ? `Retirer le point d’arrêt ligne ${this.line}` : `Poser un point d’arrêt ligne ${this.line}`;
     return element;
   }
 }
@@ -133,12 +150,18 @@ const editorTheme = EditorView.theme({
   '.cm-currentLine': { backgroundColor: 'var(--code-active)', boxShadow: 'inset 2px 0 0 var(--accent)' },
   '.cm-errorLine': { backgroundColor: 'var(--error-bg)', boxShadow: 'inset 2px 0 0 var(--error)' },
   '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { backgroundColor: 'var(--selection)' },
-  '.cm-breakpointGutter': { width: '20px' },
+  '.cm-breakpointGutter': { width: '22px', cursor: 'pointer' },
+  '.cm-breakpointGutter .cm-gutterElement': { display: 'flex', alignItems: 'center', justifyContent: 'center' },
   '.breakpoint-mark': {
-    width: '9px', height: '9px', border: '1px solid var(--ink-muted)', background: 'transparent',
-    display: 'block', margin: '6px auto', padding: 0, cursor: 'pointer', borderRadius: '50%',
+    width: '10px', height: '10px', border: '1px solid var(--border-strong)', background: 'transparent',
+    display: 'block', padding: 0, cursor: 'pointer', borderRadius: '50%',
+    transition: 'background-color 160ms ease, border-color 160ms ease',
   },
-  '.breakpoint-mark.is-set': { background: 'var(--accent)', borderColor: 'var(--accent)' },
+  '.cm-breakpointGutter:hover .breakpoint-mark': { borderColor: 'var(--error)', background: 'var(--error-bg)' },
+  '.breakpoint-mark:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '2px' },
+  '.breakpoint-mark.is-set': {
+    background: 'var(--error)', borderColor: 'var(--error)', boxShadow: '0 0 0 2px var(--error-bg)',
+  },
   '.cm-tooltip': {
     backgroundColor: 'var(--paper)', border: '1px solid var(--border-strong)', color: 'var(--ink)',
     fontFamily: '"Manrope", sans-serif', fontSize: '12px', borderRadius: '8px',
@@ -173,17 +196,16 @@ export function CodeEditor({
   useEffect(() => {
     if (!host.current) return;
 
-    const breakpointGutter = (set: Set<number>) =>
-      gutter({
-        class: 'cm-breakpointGutter',
-        lineMarker: (editorView, line) => {
-          const number = editorView.state.doc.lineAt(line.from).number;
-          return new BreakpointMarker(number, set.has(number));
-        },
-      });
-
     const shortcuts = keymap.of([
       { key: 'Mod-Enter', run: () => { callbacks.current.onRun(); return true; } },
+      {
+        key: 'Mod-F9',
+        run: (view) => {
+          const line = view.state.doc.lineAt(view.state.selection.main.head).number;
+          callbacks.current.onToggleBreakpoint(line);
+          return true;
+        },
+      },
       { key: 'F10', run: () => { callbacks.current.onStep(); return true; } },
       { key: 'F9', run: () => { callbacks.current.onStepBack(); return true; } },
       { key: 'F8', run: () => { callbacks.current.onReset(); return true; } },
@@ -203,7 +225,7 @@ export function CodeEditor({
       editorTheme,
       highlightField,
       shortcuts,
-      breakpointsCompartment.current.of(breakpointGutter(currentBreakpoints.current)),
+      breakpointsCompartment.current.of(breakpointGutter(currentBreakpoints.current, (line) => callbacks.current.onToggleBreakpoint(line))),
       keymap.of([...closeBracketsKeymap, ...completionKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
       EditorView.lineWrapping,
       EditorView.contentAttributes.of({ 'aria-label': 'Éditeur de code C' }),
@@ -213,16 +235,6 @@ export function CodeEditor({
           const line = update.state.doc.lineAt(update.state.selection.main.head).number;
           callbacks.current.onCursorLineChange(line);
         }
-      }),
-      EditorView.domEventHandlers({
-        mousedown(event) {
-          const target = (event.target as HTMLElement).closest<HTMLElement>('[data-line]');
-          if (!target) return false;
-          const line = Number(target.dataset.line);
-          if (!Number.isFinite(line)) return false;
-          callbacks.current.onToggleBreakpoint(line);
-          return true;
-        },
       }),
     ];
 
@@ -257,13 +269,7 @@ export function CodeEditor({
     if (!editor) return;
     editor.dispatch({
       effects: breakpointsCompartment.current.reconfigure(
-        gutter({
-          class: 'cm-breakpointGutter',
-          lineMarker: (editorView, line) => {
-            const number = editorView.state.doc.lineAt(line.from).number;
-            return new BreakpointMarker(number, breakpoints.has(number));
-          },
-        }),
+        breakpointGutter(breakpoints, (line) => callbacks.current.onToggleBreakpoint(line)),
       ),
     });
   }, [breakpoints]);
