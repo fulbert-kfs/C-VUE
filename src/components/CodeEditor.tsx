@@ -135,25 +135,15 @@ const highlightField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 });
 
-function breakpointGutter(set: Set<number>, onToggle: (line: number) => void): Extension {
-  return gutter({
-    class: 'cm-breakpointGutter',
-    lineMarker: (view, line) => {
-      const number = view.state.doc.lineAt(line.from).number;
-      return new BreakpointMarker(number, set.has(number));
-    },
-    domEventHandlers: {
-      mousedown: (view, line, event) => {
-        event.preventDefault();
-        onToggle(view.state.doc.lineAt(line.from).number);
-        return true;
-      },
-    },
-  });
-}
+type BreakpointListener = [type: string, listener: EventListener];
+const breakpointListeners = new WeakMap<HTMLElement, BreakpointListener[]>();
 
 class BreakpointMarker extends GutterMarker {
-  constructor(readonly line: number, readonly enabled: boolean) {
+  constructor(
+    readonly line: number,
+    readonly enabled: boolean,
+    readonly onToggle: (line: number) => void,
+  ) {
     super();
   }
 
@@ -162,12 +152,53 @@ class BreakpointMarker extends GutterMarker {
   }
 
   toDOM() {
-    const element = document.createElement('span');
-    element.className = `breakpoint-mark ${this.enabled ? 'is-set' : ''}`;
-    element.dataset.line = String(this.line);
-    element.title = this.enabled ? `Retirer le point d’arrêt ligne ${this.line}` : `Poser un point d’arrêt ligne ${this.line}`;
-    return element;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `breakpoint-mark${this.enabled ? ' is-set' : ''}`;
+    button.dataset.line = String(this.line);
+    button.setAttribute('aria-pressed', String(this.enabled));
+    const label = `${this.enabled ? 'Retirer' : 'Poser'} le point d’arrêt ligne ${this.line}`;
+    button.setAttribute('aria-label', label);
+    button.title = label;
+
+    const enter = () => button.classList.add('is-hovered');
+    const leave = () => button.classList.remove('is-hovered');
+    const activate = (event: Event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.onToggle(this.line);
+    };
+    const listeners: BreakpointListener[] = [
+      ['mouseenter', enter],
+      ['mouseleave', leave],
+      ['focus', enter],
+      ['blur', leave],
+      ['click', activate],
+      ['keydown', (event) => {
+        if (event instanceof KeyboardEvent && (event.key === 'Enter' || event.key === ' ')) activate(event);
+      }],
+    ];
+    for (const [type, listener] of listeners) button.addEventListener(type, listener);
+    breakpointListeners.set(button, listeners);
+    return button;
   }
+
+  destroy(dom: HTMLElement) {
+    const listeners = breakpointListeners.get(dom);
+    if (!listeners) return;
+    for (const [type, listener] of listeners) dom.removeEventListener(type, listener);
+    breakpointListeners.delete(dom);
+  }
+}
+
+function breakpointGutter(set: Set<number>, onToggle: (line: number) => void): Extension {
+  return gutter({
+    class: 'cm-breakpointGutter',
+    lineMarker: (view, line) => {
+      const number = view.state.doc.lineAt(line.from).number;
+      return new BreakpointMarker(number, set.has(number), onToggle);
+    },
+  });
 }
 
 const editorTheme = EditorView.theme({
@@ -204,17 +235,23 @@ const editorTheme = EditorView.theme({
   '.cm-diagnostic': { padding: '6px 8px', fontFamily: '"Manrope", sans-serif', fontSize: '12px' },
   '.cm-diagnostic-error': { borderLeft: '3px solid var(--error)' },
   '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { backgroundColor: 'var(--selection)' },
-  '.cm-breakpointGutter': { width: '22px', cursor: 'pointer' },
-  '.cm-breakpointGutter .cm-gutterElement': { display: 'flex', alignItems: 'center', justifyContent: 'center' },
+  '.cm-breakpointGutter': { width: '22px' },
+  '.cm-breakpointGutter .cm-gutterElement': { padding: '0' },
   '.breakpoint-mark': {
-    width: '10px', height: '10px', border: '1px solid var(--border-strong)', background: 'transparent',
-    display: 'block', padding: 0, cursor: 'pointer', borderRadius: '50%',
-    transition: 'background-color 160ms ease, border-color 160ms ease',
+    display: 'flex', alignItems: 'center', justifyContent: 'center',
+    width: '100%', height: '100%', padding: 0, border: 0, background: 'transparent', cursor: 'pointer',
   },
-  '.cm-breakpointGutter .cm-gutterElement:hover .breakpoint-mark': { borderColor: 'var(--error)', background: 'var(--error-bg)' },
-  '.breakpoint-mark:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '2px' },
-  '.breakpoint-mark.is-set': {
-    background: 'var(--error)', borderColor: 'var(--error)', boxShadow: '0 0 0 2px var(--error-bg)',
+  '.breakpoint-mark::before': {
+    content: '""', display: 'block', width: '10px', height: '10px',
+    border: '1px solid var(--border-strong)', borderRadius: '50%', background: 'transparent',
+    transition: 'background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease',
+  },
+  '.breakpoint-mark:hover::before, .breakpoint-mark.is-hovered::before, .breakpoint-mark:focus-visible::before': {
+    borderColor: 'var(--error)', backgroundColor: 'var(--error-bg)',
+  },
+  '.breakpoint-mark:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '-2px' },
+  '.breakpoint-mark.is-set::before': {
+    backgroundColor: 'var(--error)', borderColor: 'var(--error)', boxShadow: '0 0 0 2px var(--error-bg)',
   },
   '.cm-tooltip': {
     backgroundColor: 'var(--paper)', border: '1px solid var(--border-strong)', color: 'var(--ink)',
