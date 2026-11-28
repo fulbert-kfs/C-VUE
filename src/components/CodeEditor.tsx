@@ -211,7 +211,7 @@ const editorTheme = EditorView.theme({
     display: 'block', padding: 0, cursor: 'pointer', borderRadius: '50%',
     transition: 'background-color 160ms ease, border-color 160ms ease',
   },
-  '.cm-breakpointGutter:hover .breakpoint-mark': { borderColor: 'var(--error)', background: 'var(--error-bg)' },
+  '.cm-breakpointGutter .cm-gutterElement:hover .breakpoint-mark': { borderColor: 'var(--error)', background: 'var(--error-bg)' },
   '.breakpoint-mark:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '2px' },
   '.breakpoint-mark.is-set': {
     background: 'var(--error)', borderColor: 'var(--error)', boxShadow: '0 0 0 2px var(--error-bg)',
