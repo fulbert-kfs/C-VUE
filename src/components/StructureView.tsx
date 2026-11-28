@@ -143,7 +143,7 @@ export function StructureView({ scene, canvas, zoom, onNodeMove, onResetLayout }
       >
         <title id="structure-title">Visualisation de la mémoire</title>
         <desc id="structure-desc">
-          {scene.summary}. Les flèches représentent les pointeurs et les cases affichent les valeurs.
+          {scene.summary}.{scene.chain ? ` Chaîne : ${scene.chain}.` : ''} Les flèches représentent les pointeurs et les cases affichent les valeurs.
           Les nœuds peuvent être déplacés sur la grille sans se superposer.
         </desc>
         <defs>

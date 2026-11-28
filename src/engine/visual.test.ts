@@ -88,7 +88,8 @@ describe('scène visuelle', () => {
     expect(nextEdges).toHaveLength(2);
     expect(scene.nodes.some((node) => node.kind === 'null')).toBe(true);
     expect(scene.nodes.some((node) => node.kind === 'root' && node.title === 'b')).toBe(true);
-    expect(scene.summary).toBe('b -> [20|next] -> [10|NULL]');
+    expect(scene.chain).toBe('b -> [20|next] -> [10|NULL]');
+    expect(scene.summary).toBe('Liste chaînée · 2 accès');
   });
 
   it('aligne les nœuds du brief de gauche à droite sans chevauchement', () => {
@@ -110,18 +111,13 @@ describe('scène visuelle', () => {
     expect(scene.edges.some((edge) => edge.fromNodeId === rootB.id && edge.toNodeId === twenty.id)).toBe(true);
     expect(scene.edges.some((edge) => edge.fromNodeId === rootA.id && edge.toNodeId === ten.id)).toBe(true);
 
-    const address = twenty.subtitle.split(' · ')[0];
-    const pointerB = scene.nodes.find((node) =>
-      node.kind === 'record' && node.title.startsWith('pointeur') && node.title.includes('b')
-      && node.slots.some((slot) => slot.valueText === address));
-    expect(pointerB).toBeDefined();
-    expect(scene.edges.some((edge) =>
-      edge.fromNodeId === pointerB!.id && edge.toNodeId === twenty.id && edge.label === 'adresse')).toBe(true);
+    expect(scene.nodes.some((node) => node.title.startsWith('pointeur'))).toBe(false);
+    expect(scene.edges.some((edge) => edge.label === 'adresse')).toBe(false);
   });
 
   it('résume la liste construite en boucle depuis sa tête', () => {
     const scene = buildVisualScene(finalStep('build-list'));
-    expect(scene.summary).toBe('head -> [3|next] -> [2|next] -> [1|NULL]');
+    expect(scene.chain).toBe('head -> [3|next] -> [2|next] -> [1|NULL]');
   });
 
   it('sépare une liste des variables ordinaires', () => {

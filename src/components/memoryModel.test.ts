@@ -15,7 +15,7 @@ describe('carte mémoire', () => {
     const model = buildMemoryModel(steps[steps.length - 1], steps);
 
     expect(model.regions.map((region) => region.id)).toEqual(['stack', 'heap']);
-    expect(model.regions[0].entries).toHaveLength(2);
+    expect(model.regions[0].entries).toHaveLength(0);
     expect(model.regions[1].entries).toHaveLength(2);
 
     const heap = model.regions[1].entries;
@@ -53,9 +53,9 @@ describe('carte mémoire', () => {
   });
 
   it('signale les cellules modifiées et libérées par texte', () => {
-    const steps = stepsFor('list');
-    const changed = steps.find((step) => step.changedCellIds.length > 0)!;
-    expect(buildMemoryModel(changed, steps).regions.some((region) =>
+    const arraySteps = stepsFor('array');
+    const changed = arraySteps.find((step) => step.changedCellIds.length > 0)!;
+    expect(buildMemoryModel(changed, arraySteps).regions.some((region) =>
       region.entries.some((entry) => entry.state === 'changed'))).toBe(true);
 
     const freeSteps = stepsFor('free');

@@ -1,4 +1,4 @@
-import { CScopeError, tokenize } from './lexer';
+import { CVueError, tokenize } from './lexer';
 import type {
   BlockStmt,
   CType,
@@ -59,14 +59,14 @@ class Parser {
 
   private expect(value: string): Token {
     if (!this.at(value)) {
-      throw new CScopeError(`Attendu « ${value} », trouvé « ${this.current.value} ».`, this.current.line);
+      throw new CVueError(`Attendu « ${value} », trouvé « ${this.current.value} ».`, this.current.line);
     }
     return this.tokens[this.index++];
   }
 
   private expectIdent(): Token {
     if (this.current.type !== 'ident') {
-      throw new CScopeError(`Attendu un identifiant, trouvé « ${this.current.value} ».`, this.current.line);
+      throw new CVueError(`Attendu un identifiant, trouvé « ${this.current.value} ».`, this.current.line);
     }
     return this.tokens[this.index++];
   }
@@ -91,7 +91,7 @@ class Parser {
     } else if (Object.prototype.hasOwnProperty.call(this.typedefs, this.current.value)) {
       base = structuredClone(this.typedefs[this.tokens[this.index++].value]);
     } else {
-      throw new CScopeError(`Type inconnu « ${this.current.value} ».`, this.current.line);
+      throw new CVueError(`Type inconnu « ${this.current.value} ».`, this.current.line);
     }
     while (this.take('*')) {
       base = { kind: 'pointer', to: base };
@@ -124,7 +124,7 @@ class Parser {
 
   private expectNumber(): Token {
     if (this.current.type !== 'number') {
-      throw new CScopeError(`Attendu une taille numérique, trouvé « ${this.current.value} ».`, this.current.line);
+      throw new CVueError(`Attendu une taille numérique, trouvé « ${this.current.value} ».`, this.current.line);
     }
     return this.tokens[this.index++];
   }
@@ -402,12 +402,12 @@ class Parser {
       return { kind: 'ident', name: token.value, line };
     }
 
-    throw new CScopeError(`Expression inattendue : « ${token.value} ».`, line);
+    throw new CVueError(`Expression inattendue : « ${token.value} ».`, line);
   }
 }
 
 export function parse(source: string): Program {
   const tokens = tokenize(source);
-  if (tokens.length <= 1) throw new CScopeError('Le fichier est vide.', 1, 'analyse');
+  if (tokens.length <= 1) throw new CVueError('Le fichier est vide.', 1, 'analyse');
   return new Parser(tokens).parseProgram();
 }

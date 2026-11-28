@@ -1,4 +1,4 @@
-import { CScopeError } from './lexer';
+import { CVueError } from './lexer';
 import { parse } from './parser';
 import type { CType, Expr, Program, Stmt } from './types';
 
@@ -115,7 +115,7 @@ function typeSize(type: CType, program: Program, line = 1): number {
       return type.length * typeSize(type.of, program, line);
     case 'struct': {
       const def = program.structs[type.name];
-      if (!def) throw new CScopeError(`Structure « ${type.name} » inconnue.`, line, 'execution');
+      if (!def) throw new CVueError(`Structure « ${type.name} » inconnue.`, line, 'execution');
       return def.fields.reduce((sum, field) => sum + typeSize(field.type, program, line), 0);
     }
   }
@@ -147,7 +147,7 @@ function defaultValue(type: CType, program: Program, line = 1): RValue {
     }
     case 'struct': {
       const def = program.structs[type.name];
-      if (!def) throw new CScopeError(`Structure « ${type.name} » inconnue.`, line, 'execution');
+      if (!def) throw new CVueError(`Structure « ${type.name} » inconnue.`, line, 'execution');
       const slots: Record<string, RValue> = {};
       for (const field of def.fields) slots[field.name] = defaultValue(field.type, program, line);
       return { kind: 'list', items: Object.values(slots) };
@@ -164,7 +164,7 @@ function emptySlots(type: CType, program: Program, line = 1): Record<string, RVa
   }
   if (type.kind === 'struct') {
     const def = program.structs[type.name];
-    if (!def) throw new CScopeError(`Structure « ${type.name} » inconnue.`, line, 'execution');
+    if (!def) throw new CVueError(`Structure « ${type.name} » inconnue.`, line, 'execution');
     for (const field of def.fields) slots[field.name] = defaultValue(field.type, program, line);
   }
   return slots;
@@ -214,7 +214,7 @@ function snapshot(ctx: Context): PendingEvent {
 function emit(ctx: Context, line: number | null, explanation: string, kind: StepKind, changedCellIds: string[] = []): void {
   ctx.stepCount += 1;
   if (ctx.stepCount > ctx.maxSteps) {
-    throw new CScopeError('Trop d’étapes exécutées. La boucle est-elle infinie ?', line ?? 1, 'execution');
+    throw new CVueError('Trop d’étapes exécutées. La boucle est-elle infinie ?', line ?? 1, 'execution');
   }
   ctx.events.push({ ...snapshot(ctx), line, explanation, kind, changedCellIds });
 }
@@ -256,7 +256,7 @@ function allocateCell(
 function readSlot(cell: Cell, slot: string, line = 1): RValue {
   const value = cell.slots[slot];
   if (!value) {
-    throw new CScopeError(`Le champ « ${slot} » n’existe pas sur ${cell.structName ?? cell.type.kind}.`, line, 'execution');
+    throw new CVueError(`Le champ « ${slot} » n’existe pas sur ${cell.structName ?? cell.type.kind}.`, line, 'execution');
   }
   return value;
 }
@@ -282,7 +282,7 @@ function numeric(value: RValue): number {
 
 function divideNumbers(a: number, b: number, op: '/' | '%', line: number): number {
   if (b === 0) {
-    throw new CScopeError(op === '/' ? 'Division par zéro.' : 'Modulo par zéro.', line, 'execution');
+    throw new CVueError(op === '/' ? 'Division par zéro.' : 'Modulo par zéro.', line, 'execution');
   }
   return op === '/' ? Math.trunc(a / b) : a % b;
 }
@@ -319,41 +319,41 @@ function resolveLValue(expr: Expr, ctx: Context): LValue {
   switch (expr.kind) {
     case 'ident': {
       const variable = findVariable(ctx, expr.name);
-      if (!variable) throw new CScopeError(`Variable « ${expr.name} » inconnue.`, expr.line, 'execution');
+      if (!variable) throw new CVueError(`Variable « ${expr.name} » inconnue.`, expr.line, 'execution');
       const cell = ctx.cells.get(variable.cellId);
-      if (!cell) throw new CScopeError(`Cellule introuvable pour « ${expr.name} ».`, expr.line, 'execution');
+      if (!cell) throw new CVueError(`Cellule introuvable pour « ${expr.name} ».`, expr.line, 'execution');
       return { cellId: variable.cellId, slot: cell.type.kind === 'primitive' || cell.type.kind === 'pointer' ? 'value' : '0', offset: 0 };
     }
     case 'member': {
       const object = evalExpr(expr.object, ctx);
       if (object.kind !== 'pointer' || object.cellId === null) {
-        throw new CScopeError(`Accès membre « ${expr.name} » sur un pointeur NULL.`, expr.line, 'execution');
+        throw new CVueError(`Accès membre « ${expr.name} » sur un pointeur NULL.`, expr.line, 'execution');
       }
       const cell = ctx.cells.get(object.cellId);
-      if (!cell || cell.freed) throw new CScopeError(`Accès à un bloc libéré ou invalide.`, expr.line, 'execution');
+      if (!cell || cell.freed) throw new CVueError(`Accès à un bloc libéré ou invalide.`, expr.line, 'execution');
       return { cellId: object.cellId, slot: expr.name, offset: 0 };
     }
     case 'index': {
       const object = evalExpr(expr.object, ctx);
       if (object.kind !== 'pointer' || object.cellId === null) {
-        throw new CScopeError('Indexation sur un pointeur NULL.', expr.line, 'execution');
+        throw new CVueError('Indexation sur un pointeur NULL.', expr.line, 'execution');
       }
       const index = Math.trunc(numeric(evalExpr(expr.index, ctx)));
       return { cellId: object.cellId, slot: String(object.offset + index), offset: object.offset + index };
     }
     case 'unary': {
-      if (expr.op !== '*') throw new CScopeError('Expression non modifiable.', expr.line, 'execution');
+      if (expr.op !== '*') throw new CVueError('Expression non modifiable.', expr.line, 'execution');
       const pointer = evalExpr(expr.expr, ctx);
       if (pointer.kind !== 'pointer' || pointer.cellId === null) {
-        throw new CScopeError('Déréférencement d’un pointeur NULL.', expr.line, 'execution');
+        throw new CVueError('Déréférencement d’un pointeur NULL.', expr.line, 'execution');
       }
       const cell = ctx.cells.get(pointer.cellId);
-      if (!cell || cell.freed) throw new CScopeError('Déréférencement d’un bloc libéré.', expr.line, 'execution');
+      if (!cell || cell.freed) throw new CVueError('Déréférencement d’un bloc libéré.', expr.line, 'execution');
       const slot = cell.type.kind === 'array' ? String(pointer.offset) : pointer.offset === 0 ? 'value' : String(pointer.offset);
       return { cellId: pointer.cellId, slot, offset: pointer.offset };
     }
     default:
-      throw new CScopeError('Expression non modifiable.', expr.line, 'execution');
+      throw new CVueError('Expression non modifiable.', expr.line, 'execution');
   }
 }
 
@@ -362,7 +362,7 @@ function evaluateCall(name: string, args: Expr[], line: number, ctx: Context): R
 
   if (name === 'printf' || name === 'puts') {
     if (values.length === 0 || values[0].kind !== 'string') {
-      throw new CScopeError('printf attend une chaîne de format.', line, 'execution');
+      throw new CVueError('printf attend une chaîne de format.', line, 'execution');
     }
     const format = values[0].value;
     let argIndex = 1;
@@ -395,7 +395,7 @@ function evaluateCall(name: string, args: Expr[], line: number, ctx: Context): R
   if (name === 'malloc' || name === 'calloc') {
     const sizeArg = values[0];
     if (!sizeArg || sizeArg.kind !== 'sizeof') {
-      throw new CScopeError('malloc attend sizeof(Type) dans cette version de C Scope.', line, 'execution');
+      throw new CVueError('malloc attend sizeof(Type) dans cette version de C-VUE.', line, 'execution');
     }
     const type = sizeArg.typeHint ?? { kind: 'primitive', name: 'int' };
     const cell = allocateCell(ctx, type, 'heap', undefined, line);
@@ -405,10 +405,10 @@ function evaluateCall(name: string, args: Expr[], line: number, ctx: Context): R
 
   if (name === 'free') {
     const pointer = values[0];
-    if (!pointer || pointer.kind !== 'pointer') throw new CScopeError('free attend un pointeur.', line, 'execution');
+    if (!pointer || pointer.kind !== 'pointer') throw new CVueError('free attend un pointeur.', line, 'execution');
     if (pointer.cellId === null) return { kind: 'void' };
     const cell = ctx.cells.get(pointer.cellId);
-    if (!cell) throw new CScopeError('Pointeur invalide passé à free.', line, 'execution');
+    if (!cell) throw new CVueError('Pointeur invalide passé à free.', line, 'execution');
     if (cell.freed) ctx.warnings.push(`Double free sur ${cell.address}.`);
     else cell.freed = true;
     return { kind: 'void' };
@@ -416,7 +416,7 @@ function evaluateCall(name: string, args: Expr[], line: number, ctx: Context): R
 
   const fn = ctx.program.functions[name];
   if (!fn) {
-    throw new CScopeError(
+    throw new CVueError(
       `Fonction « ${name} » non prise en charge. Utilisez printf, malloc, free ou une fonction définie dans le fichier.`,
       line,
       'execution',
@@ -468,10 +468,10 @@ function evalExpr(expr: Expr, ctx: Context): RValue {
     case 'ident': {
       if (expr.name === 'NULL') return { kind: 'pointer', cellId: null, offset: 0 };
       const variable = findVariable(ctx, expr.name);
-      if (!variable) throw new CScopeError(`Variable « ${expr.name} » inconnue.`, expr.line, 'execution');
+      if (!variable) throw new CVueError(`Variable « ${expr.name} » inconnue.`, expr.line, 'execution');
       const cell = ctx.cells.get(variable.cellId);
-      if (!cell) throw new CScopeError(`Cellule introuvable pour « ${expr.name} ».`, expr.line, 'execution');
-      if (cell.freed) throw new CScopeError(`« ${expr.name} » référence un bloc libéré.`, expr.line, 'execution');
+      if (!cell) throw new CVueError(`Cellule introuvable pour « ${expr.name} ».`, expr.line, 'execution');
+      if (cell.freed) throw new CVueError(`« ${expr.name} » référence un bloc libéré.`, expr.line, 'execution');
       if (cell.type.kind === 'struct' || cell.type.kind === 'array') {
         return { kind: 'pointer', cellId: cell.id, offset: 0 };
       }
@@ -491,10 +491,10 @@ function evalExpr(expr: Expr, ctx: Context): RValue {
       if (expr.op === '*') {
         const pointer = evalExpr(expr.expr, ctx);
         if (pointer.kind !== 'pointer' || pointer.cellId === null) {
-          throw new CScopeError('Déréférencement d’un pointeur NULL.', expr.line, 'execution');
+          throw new CVueError('Déréférencement d’un pointeur NULL.', expr.line, 'execution');
         }
         const cell = ctx.cells.get(pointer.cellId);
-        if (!cell || cell.freed) throw new CScopeError('Déréférencement d’un bloc libéré.', expr.line, 'execution');
+        if (!cell || cell.freed) throw new CVueError('Déréférencement d’un bloc libéré.', expr.line, 'execution');
         const slot = cell.type.kind === 'array' ? String(pointer.offset) : pointer.offset === 0 ? 'value' : String(pointer.offset);
         return readSlot(cell, slot, expr.line);
       }
@@ -525,7 +525,7 @@ function evalExpr(expr: Expr, ctx: Context): RValue {
         case '>': return { kind: 'number', value: a > b ? 1 : 0 };
         case '<=': return { kind: 'number', value: a <= b ? 1 : 0 };
         case '>=': return { kind: 'number', value: a >= b ? 1 : 0 };
-        default: throw new CScopeError(`Opérateur « ${expr.op} » non pris en charge.`, expr.line, 'execution');
+        default: throw new CVueError(`Opérateur « ${expr.op} » non pris en charge.`, expr.line, 'execution');
       }
     }
     case 'assign': {
@@ -553,23 +553,23 @@ function evalExpr(expr: Expr, ctx: Context): RValue {
     case 'member': {
       const object = evalExpr(expr.object, ctx);
       if (object.kind !== 'pointer' || object.cellId === null) {
-        throw new CScopeError(`Accès à « ${expr.name} » sur un pointeur NULL.`, expr.line, 'execution');
+        throw new CVueError(`Accès à « ${expr.name} » sur un pointeur NULL.`, expr.line, 'execution');
       }
       const cell = ctx.cells.get(object.cellId);
-      if (!cell || cell.freed) throw new CScopeError('Accès à un bloc libéré.', expr.line, 'execution');
+      if (!cell || cell.freed) throw new CVueError('Accès à un bloc libéré.', expr.line, 'execution');
       if (!(expr.name in cell.slots)) {
-        throw new CScopeError(`Le membre « ${expr.name} » n’existe pas dans ${cell.structName ?? 'cette structure'}.`, expr.line, 'execution');
+        throw new CVueError(`Le membre « ${expr.name} » n’existe pas dans ${cell.structName ?? 'cette structure'}.`, expr.line, 'execution');
       }
       return readSlot(cell, expr.name, expr.line);
     }
     case 'index': {
       const object = evalExpr(expr.object, ctx);
       if (object.kind !== 'pointer' || object.cellId === null) {
-        throw new CScopeError('Indexation sur un pointeur NULL.', expr.line, 'execution');
+        throw new CVueError('Indexation sur un pointeur NULL.', expr.line, 'execution');
       }
       const index = Math.trunc(numeric(evalExpr(expr.index, ctx)));
       const cell = ctx.cells.get(object.cellId);
-      if (!cell || cell.freed) throw new CScopeError('Accès à un bloc libéré.', expr.line, 'execution');
+      if (!cell || cell.freed) throw new CVueError('Accès à un bloc libéré.', expr.line, 'execution');
       return readSlot(cell, String(object.offset + index), expr.line);
     }
     case 'postfix': {
@@ -728,7 +728,7 @@ function* execStmt(stmt: Stmt, ctx: Context): Generator<PendingEvent, Flow> {
       let iterations = 0;
       while (true) {
         if (iterations++ > MAX_LOOP_ITERATIONS) {
-          throw new CScopeError('Boucle while trop longue, exécution arrêtée.', stmt.line, 'execution');
+          throw new CVueError('Boucle while trop longue, exécution arrêtée.', stmt.line, 'execution');
         }
         const condition = truthy(evalExpr(stmt.cond, ctx));
         emit(ctx, stmt.line, `Boucle : ${exprText(stmt.cond)} est ${condition ? 'vraie' : 'fausse'}.`, 'branch');
@@ -746,7 +746,7 @@ function* execStmt(stmt: Stmt, ctx: Context): Generator<PendingEvent, Flow> {
       let iterations = 0;
       while (true) {
         if (iterations++ > MAX_LOOP_ITERATIONS) {
-          throw new CScopeError('Boucle for trop longue, exécution arrêtée.', stmt.line, 'execution');
+          throw new CVueError('Boucle for trop longue, exécution arrêtée.', stmt.line, 'execution');
         }
         if (stmt.cond) {
           const condition = truthy(evalExpr(stmt.cond, ctx));
@@ -898,7 +898,7 @@ export function runProgram(source: string): RunResult {
         warnings: pending.warnings,
       });
     }
-    if (error instanceof CScopeError) {
+    if (error instanceof CVueError) {
       const current = snapshot(ctx);
       steps.push({
         ...current,

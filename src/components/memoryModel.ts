@@ -100,13 +100,20 @@ export function buildMemoryModel(step: StepSnapshot, history: StepSnapshot[] = [
   const cells = new Map(step.cells.map((cell) => [cell.id, cell]));
   const names = namesForCells(step, history);
   const changed = new Set(step.changedCellIds);
+  const structPointerCells = new Set<string>();
+  for (const variable of step.variables) {
+    if (variable.type.kind !== 'pointer') continue;
+    const pointer = cells.get(variable.cellId)?.slots.value;
+    if (pointer?.kind !== 'pointer' || !pointer.cellId) continue;
+    if (cells.get(pointer.cellId)?.type.kind === 'struct') structPointerCells.add(variable.cellId);
+  }
 
   const buildRegion = (id: Cell['region'], title: string, caption: string): MemoryRegion => ({
     id,
     title,
     caption,
     entries: step.cells
-      .filter((cell) => cell.region === id)
+      .filter((cell) => cell.region === id && !structPointerCells.has(cell.id))
       .sort((a, b) => parseInt(a.address.slice(2), 16) - parseInt(b.address.slice(2), 16))
       .map((cell) => ({
         id: cell.id,

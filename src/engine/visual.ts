@@ -43,6 +43,7 @@ export interface VisualScene {
   width: number;
   height: number;
   summary: string;
+  chain?: string;
 }
 
 interface PointerInfo {
@@ -379,6 +380,7 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
   const changed = new Set(step.changedCellIds);
   const names = namesForCells(step, cells);
   const roots: RootMeta[] = [];
+  const structTargets = new Set<string>();
 
   step.variables.forEach((variable, index) => {
     const cell = cells.get(variable.cellId);
@@ -387,6 +389,9 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
     if (variable.type.kind === 'pointer') {
       const pointer = asPointer(cell.slots.value);
       const targetCellId = pointer?.cellId && cells.has(pointer.cellId) ? pointer.cellId : null;
+      if (targetCellId && cells.get(targetCellId)?.type.kind === 'struct') {
+        structTargets.add(targetCellId);
+      }
       roots.push({
         id,
         name: variable.name,
@@ -495,6 +500,7 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
 
   const unplacedRoots = roots
     .filter((root) => !positions.has(root.cellId) && cells.has(root.cellId))
+    .filter((root) => !(root.type === 'pointeur' && root.targetCellId && structTargets.has(root.targetCellId)))
     .sort((a, b) => {
       const targetX = (root: RootMeta) => root.targetCellId ? positions.get(root.targetCellId)?.x ?? 0 : 0;
       return targetX(a) - targetX(b) || a.cellId.localeCompare(b.cellId);
@@ -583,7 +589,7 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
   }
 
   roots.forEach((root) => {
-    const entryCellId = root.targetCellId && listCells.has(root.targetCellId)
+    const entryCellId = root.targetCellId && structTargets.has(root.targetCellId)
       ? root.targetCellId
       : root.cellId;
     const entryNode = nodeByCellId.get(entryCellId);
@@ -617,6 +623,7 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
     edges,
     width,
     height,
-    summary: dominantKind === 'list' && chain ? chain : summaryFor(dominantKind, roots.length),
+    summary: summaryFor(dominantKind, roots.length),
+    chain: chain ?? undefined,
   };
 }

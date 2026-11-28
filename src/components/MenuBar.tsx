@@ -8,6 +8,7 @@ export type MenuAction =
   | 'examples'
   | 'copy'
   | 'download'
+  | 'downloadProject'
   | 'run'
   | 'step'
   | 'stepBack'
@@ -36,7 +37,8 @@ const MENUS: Record<MenuName, Array<{ label: string; action: MenuAction; icon?: 
     { label: 'Nouveau dossier', action: 'newFolder' },
     { label: 'Choisir un exemple', action: 'examples' },
     { label: 'Copier le code', action: 'copy', icon: Copy, hint: '⌘C' },
-    { label: 'Télécharger le .c', action: 'download', icon: DownloadSimple },
+    { label: 'Télécharger le fichier .c', action: 'download', icon: DownloadSimple },
+    { label: 'Télécharger le projet (.zip)', action: 'downloadProject', icon: DownloadSimple },
   ],
   Exécution: [
     { label: 'Exécuter / Pause', action: 'run', hint: '⌘↵' },
@@ -77,8 +79,8 @@ export function MenuBar({ theme, onAction, running, panelsOpen, explorerVisible,
   return (
     <div className="menu-bar" ref={ref}>
       <div className="menu-brand">
-        <span className="menu-brand-mark" aria-hidden="true" />
-        C SCOPE
+        <img className="menu-brand-logo" src="/c-vue-logo.svg" alt="" aria-hidden="true" />
+        C-VUE
       </div>
       <nav className="menu-list" aria-label="Menu principal">
         {(Object.keys(MENUS) as MenuName[]).map((name) => (
@@ -133,6 +135,16 @@ export function MenuBar({ theme, onAction, running, panelsOpen, explorerVisible,
         {running ? 'EXÉCUTION' : 'ARRÊT'}
       </div>
       <div className="menu-actions">
+        <button
+          type="button"
+          className="menu-view-button menu-theme-button"
+          aria-label={theme === 'light' ? 'Passer en sombre' : 'Passer en clair'}
+          title={theme === 'light' ? 'Passer en sombre' : 'Passer en clair'}
+          onClick={() => onAction('theme')}
+        >
+          {theme === 'light' ? <Moon size={14} weight="bold" aria-hidden="true" /> : <Sun size={14} weight="bold" aria-hidden="true" />}
+          <span className="button-label">{theme === 'light' ? 'Sombre' : 'Clair'}</span>
+        </button>
         <button
           type="button"
           className="menu-view-button"

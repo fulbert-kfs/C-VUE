@@ -12,7 +12,7 @@ function pointerValue(value: RValue | undefined): { cellId: string | null; offse
   return { cellId: value.cellId, offset: value.offset };
 }
 
-describe('moteur C Scope', () => {
+describe('moteur C-VUE', () => {
   it('exécute chaque exemple sans erreur', () => {
     for (const example of EXAMPLES) {
       const result = runProgram(example.code);

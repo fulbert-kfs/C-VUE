@@ -10,14 +10,14 @@ const MULTI_PUNCT = [
   '+=', '-=', '*=', '/=', '%=', '<<', '>>', '&&', '||',
 ];
 
-export class CScopeError extends Error {
+export class CVueError extends Error {
   constructor(
     message: string,
     public line: number,
     public phase: 'lexe' | 'analyse' | 'execution' = 'analyse',
   ) {
     super(message);
-    this.name = 'CScopeError';
+    this.name = 'CVueError';
   }
 }
 
@@ -69,7 +69,7 @@ export function tokenize(source: string): Token[] {
         }
         i += 1;
       }
-      if (!closed) throw new CScopeError('Commentaire non fermé.', startLine, 'lexe');
+      if (!closed) throw new CVueError('Commentaire non fermé.', startLine, 'lexe');
       continue;
     }
     if (ch === '#') {
@@ -99,7 +99,7 @@ export function tokenize(source: string): Token[] {
         raw += source[i];
         i += 1;
       }
-      if (!closed) throw new CScopeError('Chaîne ou caractère non fermé.', startLine, 'lexe');
+      if (!closed) throw new CVueError('Chaîne ou caractère non fermé.', startLine, 'lexe');
       push(quote === '"' ? 'string' : 'char', decodeEscapes(raw), start);
       continue;
     }
@@ -141,7 +141,7 @@ export function tokenize(source: string): Token[] {
       continue;
     }
 
-    throw new CScopeError(`Caractère inattendu « ${ch} ».`, line, 'lexe');
+    throw new CVueError(`Caractère inattendu « ${ch} ».`, line, 'lexe');
   }
 
   tokens.push({ type: 'eof', value: '<fin>', line, pos: source.length });

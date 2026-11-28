@@ -6,6 +6,7 @@ import {
   FileCode,
   Folder,
   FolderOpen,
+  DownloadSimple,
   DotsThree,
 } from '@phosphor-icons/react';
 import { findEntry, findParentId, type WorkspaceEntry } from '../engine/workspace';
@@ -17,6 +18,7 @@ interface FileExplorerProps {
   onSelect: (id: string) => void;
   onClearSelection: () => void;
   onHide: () => void;
+  onDownloadProject: () => void;
   onOpen: (id: string) => void;
   onCreate: (parentId: string | null, kind: 'file' | 'folder', name?: string) => void;
   onToggle: (id: string) => void;
@@ -59,6 +61,7 @@ export function FileExplorer({
   onSelect,
   onClearSelection,
   onHide,
+  onDownloadProject,
   onOpen,
   onCreate,
   onToggle,
@@ -255,6 +258,15 @@ export function FileExplorer({
             onClick={onHide}
           >
             <CaretLeft size={14} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="explorer-icon-button"
+            aria-label="Télécharger le projet (.zip)"
+            title="Télécharger le projet (.zip)"
+            onClick={onDownloadProject}
+          >
+            <DownloadSimple size={14} aria-hidden="true" />
           </button>
           <button
             type="button"

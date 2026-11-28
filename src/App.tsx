@@ -20,10 +20,11 @@ import { MemoryMap } from './components/MemoryMap';
 import { MenuBar, type MenuAction } from './components/MenuBar';
 import { StructureView } from './components/StructureView';
 import { EXAMPLES } from './engine/examples';
-import { CScopeError } from './engine/lexer';
+import { CVueError } from './engine/lexer';
 import { runProgram, type RunResult, type StepSnapshot } from './engine/interpreter';
 import { applyNodePositions, type NodePositions, type Point } from './engine/layoutGrid';
 import { buildVisualScene } from './engine/visual';
+import { buildProjectZip } from './engine/zip';
 import { clampZoom, DEFAULT_ZOOM, formatZoom, stepZoom, ZOOM_STEPS, type Zoom } from './engine/zoom';
 import {
   addEntry,
@@ -75,7 +76,7 @@ function safeRun(source: string): RunResult {
   try {
     return runProgram(source);
   } catch (error) {
-    if (error instanceof CScopeError) {
+    if (error instanceof CVueError) {
       const prefix = error.phase === 'lexe' ? 'Erreur de lecture' : 'Erreur d’analyse';
       const message = `${prefix} : ${error.message}`;
       const errorStep: StepSnapshot = {
@@ -95,9 +96,14 @@ function safeRun(source: string): RunResult {
   }
 }
 
+const STORAGE_PREFIX = 'cvue.';
+const LEGACY_STORAGE_PREFIX = 'cscope.';
+
 function readStored(key: string, fallback: string): string {
   try {
-    return localStorage.getItem(key) ?? fallback;
+    const current = localStorage.getItem(`${STORAGE_PREFIX}${key}`);
+    if (current !== null) return current;
+    return localStorage.getItem(`${LEGACY_STORAGE_PREFIX}${key}`) ?? fallback;
   } catch {
     return fallback;
   }
@@ -105,7 +111,7 @@ function readStored(key: string, fallback: string): string {
 
 function store(key: string, value: string): void {
   try {
-    localStorage.setItem(key, value);
+    localStorage.setItem(`${STORAGE_PREFIX}${key}`, value);
   } catch {
     // Storage can be unavailable in private browsing. The app still works in memory.
   }
@@ -126,7 +132,7 @@ function clampVisualWidth(value: number, limit = visualWidthLimit()): number {
 }
 
 function readVisualWidth(): number {
-  const value = Number(readStored('cscope.visual-width', String(DEFAULT_VISUAL_WIDTH)));
+  const value = Number(readStored('visual-width', String(DEFAULT_VISUAL_WIDTH)));
   if (!Number.isFinite(value)) return DEFAULT_VISUAL_WIDTH;
   return Math.round(Math.min(Math.max(value, MIN_VISUAL_WIDTH), MAX_VISUAL_WIDTH));
 }
@@ -142,7 +148,7 @@ function programKey(code: string, exampleId: string): string {
 
 function readPositionSets(): PositionSets {
   try {
-    const raw = localStorage.getItem('cscope.positions');
+    const raw = readStored('positions', '');
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
@@ -171,7 +177,7 @@ function readPositionSets(): PositionSets {
 
 function loadWorkspace(): WorkspaceState {
   const examples = EXAMPLES.map((example) => ({ id: example.id, label: example.title, code: example.code }));
-  const stored = readStored('cscope.workspace', '');
+  const stored = readStored('workspace', '');
   if (stored) {
     try {
       return readWorkspace(JSON.parse(stored) as unknown, examples);
@@ -179,8 +185,8 @@ function loadWorkspace(): WorkspaceState {
       // A damaged tree falls back to the examples below.
     }
   }
-  const legacyCode = readStored('cscope.code', '');
-  const legacyExample = readStored('cscope.example', '');
+  const legacyCode = readStored('code', '');
+  const legacyExample = readStored('example', '');
   if (legacyCode || legacyExample) {
     const example = EXAMPLES.find((item) => item.id === legacyExample);
     const file: WorkspaceFile = {
@@ -198,18 +204,18 @@ function loadWorkspace(): WorkspaceState {
 export default function App() {
   const [workspace, setWorkspace] = useState<WorkspaceState>(loadWorkspace);
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
-  const [theme, setTheme] = useState<Theme>(() => readStored('cscope.theme', 'light') === 'dark' ? 'dark' : 'light');
+  const [theme, setTheme] = useState<Theme>(() => readStored('theme', 'light') === 'dark' ? 'dark' : 'light');
   const [stepIndex, setStepIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [visualMode, setVisualMode] = useState<VisualMode>('structure');
-  const [zoom, setZoom] = useState<Zoom>(() => clampZoom(Number(readStored('cscope.zoom', String(DEFAULT_ZOOM)))));
+  const [zoom, setZoom] = useState<Zoom>(() => clampZoom(Number(readStored('zoom', String(DEFAULT_ZOOM)))));
   const [breakpoints, setBreakpoints] = useState<Set<number>>(() => new Set());
   const [cursorLine, setCursorLine] = useState(1);
   const [dialog, setDialog] = useState<'examples' | 'help' | null>(null);
   const [toast, setToast] = useState('');
   const [panelsOpen, setPanelsOpen] = useState(false);
-  const [explorerVisible, setExplorerVisible] = useState(() => readStored('cscope.explorer-visible', 'true') !== 'false');
+  const [explorerVisible, setExplorerVisible] = useState(() => readStored('explorer-visible', 'true') !== 'false');
   const [visualOpen, setVisualOpen] = useState(false);
   const [visualWidth, setVisualWidth] = useState(readVisualWidth);
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
@@ -241,7 +247,7 @@ export default function App() {
   const errorLine = result.error?.line ?? null;
 
   useEffect(() => {
-    store('cscope.workspace', JSON.stringify(workspace));
+    store('workspace', JSON.stringify(workspace));
   }, [workspace]);
 
   useEffect(() => {
@@ -266,15 +272,15 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    store('cscope.theme', theme);
+    store('theme', theme);
   }, [theme]);
 
   useEffect(() => {
-    store('cscope.zoom', String(zoom));
+    store('zoom', String(zoom));
   }, [zoom]);
 
   useEffect(() => {
-    store('cscope.explorer-visible', String(explorerVisible));
+    store('explorer-visible', String(explorerVisible));
   }, [explorerVisible]);
 
   useEffect(() => {
@@ -290,7 +296,7 @@ export default function App() {
   }, [explorerVisible]);
 
   useEffect(() => {
-    store('cscope.visual-width', String(visualWidth));
+    store('visual-width', String(visualWidth));
   }, [visualWidth]);
 
   useEffect(() => {
@@ -546,6 +552,23 @@ export default function App() {
     setToast('Fichier C téléchargé.');
   }, [code, activeFile?.name]);
 
+  const downloadProject = useCallback(() => {
+    const files = listFiles(workspace.entries);
+    if (files.length === 0) {
+      setToast('Aucun fichier à télécharger.');
+      return;
+    }
+    const zip = buildProjectZip(workspace.entries);
+    const blob = new Blob([zip], { type: 'application/zip' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = 'c-vue-projet.zip';
+    anchor.click();
+    URL.revokeObjectURL(url);
+    setToast('Projet téléchargé au format ZIP.');
+  }, [workspace.entries]);
+
   const handleMenuAction = useCallback((action: MenuAction) => {
     switch (action) {
       case 'new':
@@ -579,6 +602,9 @@ export default function App() {
       case 'download':
         downloadCode();
         break;
+      case 'downloadProject':
+        downloadProject();
+        break;
       case 'run':
         togglePlay();
         break;
@@ -604,7 +630,7 @@ export default function App() {
         setDialog('help');
         break;
     }
-  }, [copyCode, downloadCode, togglePlay, stepForward, stepBack, reset, createEntry, selectedEntryId, workspace.entries]);
+  }, [copyCode, downloadCode, downloadProject, togglePlay, stepForward, stepBack, reset, createEntry, selectedEntryId, workspace.entries]);
 
   const handleNodeMove = useCallback((nodeId: string, position: Point) => {
     setPositionSets((current) => {
@@ -612,7 +638,7 @@ export default function App() {
         ...current,
         [layoutKey]: { ...(current[layoutKey] ?? {}), [nodeId]: position },
       };
-      store('cscope.positions', JSON.stringify(next));
+      store('positions', JSON.stringify(next));
       return next;
     });
   }, [layoutKey]);
@@ -621,7 +647,7 @@ export default function App() {
     setPositionSets((current) => {
       const next = { ...current };
       delete next[layoutKey];
-      store('cscope.positions', JSON.stringify(next));
+      store('positions', JSON.stringify(next));
       return next;
     });
     setToast('Disposition du schéma réinitialisée.');
@@ -685,6 +711,7 @@ export default function App() {
                   onSelect={setSelectedEntryId}
                   onClearSelection={() => setSelectedEntryId(null)}
                   onHide={() => setExplorerVisible(false)}
+                  onDownloadProject={downloadProject}
                   onOpen={openFile}
                   onCreate={createEntry}
                   onToggle={toggleFolder}
