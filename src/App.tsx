@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import { FolderSimple } from '@phosphor-icons/react';
 import { CodeEditor } from './components/CodeEditor';
 import { ConsoleOutput } from './components/ConsoleOutput';
 import { Controls } from './components/Controls';
@@ -101,6 +111,26 @@ function store(key: string, value: string): void {
   }
 }
 
+const DEFAULT_VISUAL_WIDTH = 640;
+const MIN_VISUAL_WIDTH = 420;
+const MAX_VISUAL_WIDTH = 1120;
+const MIN_EDITOR_WIDTH = 320;
+
+function visualWidthLimit(viewportWidth = window.innerWidth): number {
+  return Math.min(MAX_VISUAL_WIDTH, Math.max(MIN_VISUAL_WIDTH, viewportWidth - MIN_EDITOR_WIDTH));
+}
+
+function clampVisualWidth(value: number, limit = visualWidthLimit()): number {
+  if (!Number.isFinite(value)) return Math.min(DEFAULT_VISUAL_WIDTH, limit);
+  return Math.round(Math.min(Math.max(value, MIN_VISUAL_WIDTH), limit));
+}
+
+function readVisualWidth(): number {
+  const value = Number(readStored('cscope.visual-width', String(DEFAULT_VISUAL_WIDTH)));
+  if (!Number.isFinite(value)) return DEFAULT_VISUAL_WIDTH;
+  return Math.round(Math.min(Math.max(value, MIN_VISUAL_WIDTH), MAX_VISUAL_WIDTH));
+}
+
 function programKey(code: string, exampleId: string): string {
   let hash = 2166136261;
   for (let index = 0; index < code.length; index += 1) {
@@ -179,10 +209,18 @@ export default function App() {
   const [dialog, setDialog] = useState<'examples' | 'help' | null>(null);
   const [toast, setToast] = useState('');
   const [panelsOpen, setPanelsOpen] = useState(false);
+  const [explorerVisible, setExplorerVisible] = useState(() => readStored('cscope.explorer-visible', 'true') !== 'false');
   const [visualOpen, setVisualOpen] = useState(false);
+  const [visualWidth, setVisualWidth] = useState(readVisualWidth);
+  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
   const [positionSets, setPositionSets] = useState<PositionSets>(readPositionSets);
   const visualDrawerRef = useRef<HTMLDivElement | null>(null);
+  const explorerRestoreRef = useRef<HTMLButtonElement | null>(null);
+  const explorerToggled = useRef(false);
+  const visualResizeRef = useRef<{ startX: number; startWidth: number; limit: number } | null>(null);
   const wasVisualOpen = useRef(false);
+  const visualWidthMax = visualWidthLimit(viewportWidth);
+  const effectiveVisualWidth = Math.min(visualWidth, visualWidthMax);
 
   const activeFile = useMemo<WorkspaceFile | null>(() => {
     const active = workspace.activeId ? findEntry(workspace.entries, workspace.activeId) : null;
@@ -236,6 +274,34 @@ export default function App() {
   }, [zoom]);
 
   useEffect(() => {
+    store('cscope.explorer-visible', String(explorerVisible));
+  }, [explorerVisible]);
+
+  useEffect(() => {
+    if (!explorerToggled.current) {
+      explorerToggled.current = true;
+      return;
+    }
+    if (explorerVisible) {
+      document.querySelector<HTMLButtonElement>('.file-explorer [aria-label="Masquer l’explorateur"]')?.focus();
+    } else {
+      explorerRestoreRef.current?.focus();
+    }
+  }, [explorerVisible]);
+
+  useEffect(() => {
+    store('cscope.visual-width', String(visualWidth));
+  }, [visualWidth]);
+
+  useEffect(() => {
+    const onResize = () => {
+      setViewportWidth(window.innerWidth);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
     if (!playing) return;
     if (safeIndex >= steps.length - 1) {
       setPlaying(false);
@@ -287,6 +353,60 @@ export default function App() {
       return next;
     });
   }, []);
+
+  const startVisualResize = useCallback((event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (viewportWidth <= 1100) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const layerWidth = visualDrawerRef.current?.parentElement?.getBoundingClientRect().width ?? viewportWidth;
+    visualResizeRef.current = {
+      startX: event.clientX,
+      startWidth: effectiveVisualWidth,
+      limit: visualWidthLimit(layerWidth),
+    };
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+  }, [effectiveVisualWidth, viewportWidth]);
+
+  const moveVisualResize = useCallback((event: ReactPointerEvent<HTMLButtonElement>) => {
+    const resize = visualResizeRef.current;
+    if (!resize) return;
+    const delta = resize.startX - event.clientX;
+    setVisualWidth(clampVisualWidth(resize.startWidth + delta, resize.limit));
+  }, []);
+
+  const endVisualResize = useCallback((event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!visualResizeRef.current) return;
+    visualResizeRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    document.body.style.removeProperty('cursor');
+    document.body.style.removeProperty('user-select');
+  }, []);
+
+  const resizeVisualWithKeyboard = useCallback((event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    const step = event.shiftKey ? 80 : 24;
+    let next: number;
+    switch (event.key) {
+      case 'ArrowLeft':
+        next = effectiveVisualWidth + step;
+        break;
+      case 'ArrowRight':
+        next = effectiveVisualWidth - step;
+        break;
+      case 'Home':
+        next = MIN_VISUAL_WIDTH;
+        break;
+      case 'End':
+        next = visualWidthMax;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    setVisualWidth(clampVisualWidth(next, visualWidthMax));
+  }, [effectiveVisualWidth, visualWidthMax]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -447,6 +567,9 @@ export default function App() {
           'folder',
         );
         break;
+      case 'explorer':
+        setExplorerVisible((current) => !current);
+        break;
       case 'examples':
         setDialog('examples');
         break;
@@ -511,6 +634,7 @@ export default function App() {
         onAction={handleMenuAction}
         running={playing}
         panelsOpen={panelsOpen}
+        explorerVisible={explorerVisible}
         visualOpen={visualOpen}
       />
 
@@ -553,17 +677,33 @@ export default function App() {
             }
           >
             <div className="editor-layout">
-              <FileExplorer
-                entries={workspace.entries}
-                activeId={activeFile?.id ?? null}
-                selectedId={selectedEntryId}
-                onSelect={setSelectedEntryId}
-                onOpen={openFile}
-                onCreate={createEntry}
-                onToggle={toggleFolder}
-                onRename={renameEntry}
-                onDelete={deleteEntry}
-              />
+              {explorerVisible ? (
+                <FileExplorer
+                  entries={workspace.entries}
+                  activeId={activeFile?.id ?? null}
+                  selectedId={selectedEntryId}
+                  onSelect={setSelectedEntryId}
+                  onClearSelection={() => setSelectedEntryId(null)}
+                  onHide={() => setExplorerVisible(false)}
+                  onOpen={openFile}
+                  onCreate={createEntry}
+                  onToggle={toggleFolder}
+                  onRename={renameEntry}
+                  onDelete={deleteEntry}
+                />
+              ) : (
+                <button
+                  type="button"
+                  ref={explorerRestoreRef}
+                  className="explorer-restore"
+                  aria-label="Afficher l’explorateur"
+                  title="Afficher l’explorateur"
+                  onClick={() => setExplorerVisible(true)}
+                >
+                  <FolderSimple size={15} weight="bold" aria-hidden="true" />
+                  <span>Explorer</span>
+                </button>
+              )}
               <div className="editor-main">
                 <CodeEditor
                   code={code}
@@ -601,14 +741,34 @@ export default function App() {
         </div>
 
         {visualOpen ? (
-          <div className="visual-layer">
+          <div className="visual-layer" style={{ '--visual-width': `${effectiveVisualWidth}px` } as CSSProperties}>
             <button
               type="button"
               className="visual-scrim"
               aria-label="Fermer la visualisation"
               onClick={() => setVisualOpen(false)}
             />
-            <aside className="visual-drawer" ref={visualDrawerRef} aria-label="Visualisation de la mémoire">
+            <aside
+              className="visual-drawer"
+              ref={visualDrawerRef}
+              aria-label="Visualisation de la mémoire"
+            >
+              <button
+                type="button"
+                className="visual-resize-handle"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Redimensionner la visualisation"
+                aria-valuemin={MIN_VISUAL_WIDTH}
+                aria-valuemax={visualWidthMax}
+                aria-valuenow={effectiveVisualWidth}
+                aria-valuetext={`${effectiveVisualWidth} pixels`}
+                onPointerDown={startVisualResize}
+                onPointerMove={moveVisualResize}
+                onPointerUp={endVisualResize}
+                onPointerCancel={endVisualResize}
+                onKeyDown={resizeVisualWithKeyboard}
+              />
               <MacWindow
                 title="Visualisation · mémoire"
                 className="visual-window"
@@ -670,7 +830,10 @@ export default function App() {
                 />
                 <div
                   className="visual-body"
-                  style={{ '--visual-zoom': zoom } as CSSProperties}
+                  style={{
+                    '--visual-zoom': zoom,
+                    '--visual-scale': zoom === 1 ? 'none' : `scale(${zoom})`,
+                  } as CSSProperties}
                   role={visualMode === 'memory' && zoom > 1 ? 'region' : undefined}
                   tabIndex={visualMode === 'memory' && zoom > 1 ? 0 : undefined}
                   aria-label={visualMode === 'memory' && zoom > 1 ? 'Zone de carte mémoire défilante' : undefined}
@@ -731,7 +894,9 @@ export default function App() {
             <p>
               L'éditeur occupe tout l'écran. Le bouton en haut à droite ouvre la visualisation dans un
               volet latéral, que l'on referme avec le même bouton, avec la croix du volet, avec
-              Échap ou en cliquant hors du volet. Alt+J affiche l'inspecteur à gauche et la console
+              Échap ou en cliquant hors du volet. Faites glisser son bord gauche pour changer sa
+              largeur, ou utilisez les flèches sur la poignée avec Maj pour un pas plus grand. La
+              largeur est conservée localement. Alt+J affiche l'inspecteur à gauche et la console
               à droite autour de l'éditeur.
             </p>
             <h3>Fichiers et dossiers</h3>

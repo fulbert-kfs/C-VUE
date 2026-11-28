@@ -26,7 +26,30 @@ describe('carte mémoire', () => {
     expect(tail.fields.find((field) => field.label === 'value')?.value).toBe('10');
     expect(nextField.value).toBe(tail.address);
     expect(nextField.target).toContain('a');
-    expect(tail.fields.find((field) => field.label === 'next')?.target).toBe('aucune cible');
+    expect(tail.fields.find((field) => field.label === 'next')?.target).toBe('aucune variable pointée');
+  });
+
+  it('garde le pointeur sur sa propre cellule avec l’adresse de la cible', () => {
+    const result = runProgram(String.raw`int main() {
+  int x = 12;
+  int* p = &x;
+
+  printf("x = %d\n", *p);
+  return 0;
+}
+`);
+    expect(result.error).toBeUndefined();
+    const steps = result.steps;
+    const model = buildMemoryModel(steps[steps.length - 1], steps);
+    const stack = model.regions[0].entries;
+    const x = stack.find((entry) => entry.names.includes('x'))!;
+    const p = stack.find((entry) => entry.names.includes('p'))!;
+
+    expect(p.id).not.toBe(x.id);
+    expect(p.fields[0].label).toBe('adresse');
+    expect(p.fields[0].value).toBe(x.address);
+    expect(p.fields[0].target).toContain('variable pointée x');
+    expect(x.names).not.toContain('p');
   });
 
   it('signale les cellules modifiées et libérées par texte', () => {

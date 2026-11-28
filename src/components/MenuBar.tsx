@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChartLine, Copy, DownloadSimple, Question, Sun, Moon } from '@phosphor-icons/react';
+import { ChartLine, Copy, DownloadSimple, Folder, Question, Sun, Moon } from '@phosphor-icons/react';
 
 export type MenuAction =
   | 'new'
@@ -13,6 +13,7 @@ export type MenuAction =
   | 'stepBack'
   | 'reset'
   | 'panels'
+  | 'explorer'
   | 'visualization'
   | 'theme'
   | 'help';
@@ -22,6 +23,7 @@ interface MenuBarProps {
   onAction: (action: MenuAction) => void;
   running: boolean;
   panelsOpen: boolean;
+  explorerVisible: boolean;
   visualOpen: boolean;
 }
 
@@ -44,13 +46,14 @@ const MENUS: Record<MenuName, Array<{ label: string; action: MenuAction; icon?: 
   ],
   Affichage: [
     { label: 'Panneaux latéraux', action: 'panels', icon: ChartLine, hint: 'Alt+J' },
+    { label: 'Explorateur de fichiers', action: 'explorer', icon: Folder },
     { label: 'Voir la visualisation', action: 'visualization', icon: ChartLine },
     { label: 'Basculer le thème', action: 'theme', icon: Sun },
   ],
   Aide: [{ label: 'Raccourcis et limites', action: 'help', icon: Question }],
 };
 
-export function MenuBar({ theme, onAction, running, panelsOpen, visualOpen }: MenuBarProps) {
+export function MenuBar({ theme, onAction, running, panelsOpen, explorerVisible, visualOpen }: MenuBarProps) {
   const [open, setOpen] = useState<MenuName | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -97,7 +100,9 @@ export function MenuBar({ theme, onAction, running, panelsOpen, visualOpen }: Me
                     ? (theme === 'light' ? 'Passer en sombre' : 'Passer en clair')
                     : item.action === 'panels'
                       ? (panelsOpen ? 'Masquer les panneaux' : 'Afficher les panneaux')
-                      : item.action === 'visualization'
+                      : item.action === 'explorer'
+                        ? (explorerVisible ? 'Masquer l’explorateur' : 'Afficher l’explorateur')
+                        : item.action === 'visualization'
                         ? (visualOpen ? 'Masquer la visualisation' : 'Voir la visualisation')
                         : item.label;
                   const ItemIcon = item.action === 'theme' ? (theme === 'light' ? Moon : Sun) : Icon;

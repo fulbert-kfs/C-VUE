@@ -374,6 +374,11 @@ a:focus-visible,
   to { opacity: 1; transform: translateX(0); }
 }
 
+@keyframes drawer-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 @keyframes panel-in-left {
   from { opacity: 0; transform: translateX(-10px); }
   to { opacity: 1; transform: translateX(0); }
@@ -392,9 +397,7 @@ a:focus-visible,
 
 .visual-scrim {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  inset: 0 min(var(--visual-width, 640px), calc(100% - 16px)) 0 0;
   padding: 0;
   border: 0;
   background: var(--overlay);
@@ -405,9 +408,49 @@ a:focus-visible,
   position: relative;
   z-index: 1;
   display: flex;
-  width: min(640px, calc(100% - 16px));
+  width: min(var(--visual-width, 640px), calc(100% - 16px));
   height: 100%;
-  animation: panel-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  background: var(--paper);
+  animation: drawer-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.visual-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -7px;
+  z-index: 2;
+  width: 14px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.visual-resize-handle::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 5px;
+  width: 4px;
+  height: 44px;
+  border-radius: var(--pill);
+  background: var(--border-strong);
+  transform: translateY(-50%);
+  transition: background-color 160ms ease, height 160ms ease;
+}
+
+.visual-resize-handle:hover::after,
+.visual-resize-handle:focus-visible::after {
+  height: 64px;
+  background: var(--accent);
+}
+
+.visual-resize-handle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--pill);
 }
 
 .visual-drawer .mac-window {
@@ -547,6 +590,34 @@ a:focus-visible,
   flex-direction: column;
   border-right: 1px solid var(--border);
   background: var(--surface-subtle);
+}
+
+.explorer-restore {
+  flex: 0 0 44px;
+  width: 44px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0;
+  border: 0;
+  border-right: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.explorer-restore:hover {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.explorer-restore span {
+  writing-mode: vertical-rl;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
 }
 
 .explorer-header {
@@ -908,6 +979,9 @@ a:focus-visible,
 
 .timeline output {
   min-width: 58px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  background: var(--surface-subtle);
   text-align: right;
   font-family: 'JetBrains Mono', monospace;
   font-size: 12px;
@@ -929,7 +1003,7 @@ a:focus-visible,
 
 .visual-body > .memory-map,
 .visual-body > .empty-state {
-  transform: scale(var(--visual-zoom));
+  transform: var(--visual-scale, scale(var(--visual-zoom)));
   transform-origin: top left;
 }
 
@@ -1212,6 +1286,11 @@ a:focus-visible,
   gap: 20px;
   padding: 16px;
   background: var(--code-bg);
+}
+
+.memory-map:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .memory-region {
@@ -1749,7 +1828,11 @@ a:focus-visible,
   }
 
   .visual-drawer {
-    width: min(560px, 100%);
+    width: 100%;
+  }
+
+  .visual-resize-handle {
+    display: none;
   }
 }
 
@@ -1816,6 +1899,20 @@ a:focus-visible,
     width: auto;
     border-right: 0;
     border-bottom: 1px solid var(--border);
+  }
+
+  .explorer-restore {
+    flex: 0 0 auto;
+    width: auto;
+    flex-direction: row;
+    justify-content: flex-start;
+    padding: 8px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .explorer-restore span {
+    writing-mode: horizontal-tb;
   }
 
   .button-label {

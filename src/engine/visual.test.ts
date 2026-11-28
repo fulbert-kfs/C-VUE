@@ -130,7 +130,7 @@ int main() {
     expectNoOverlap(scene, ['record', 'root']);
   });
 
-  it('place deux accès sur la même variable sans masquer son adresse', () => {
+  it('donne sa propre cellule au pointeur et relie sa valeur à la cible', () => {
     const code = String.raw`int main() {
   int x = 12;
   int* p = &x;
@@ -140,15 +140,25 @@ int main() {
 }
 `;
     const scene = sceneFor(code);
-    const record = recordWithValue(scene, '12');
+    const target = recordWithValue(scene, '12');
+    const address = target.subtitle.split(' · ')[0];
+    const pointer = scene.nodes.find((node) =>
+      node.kind === 'record' && node.title === 'pointeur' && node.slots.some((slot) => slot.valueText === address));
     const rootX = scene.nodes.find((node) => node.kind === 'root' && node.title === 'x');
     const rootP = scene.nodes.find((node) => node.kind === 'root' && node.title === 'p');
 
+    expect(pointer).toBeDefined();
+    expect(pointer!.cellId).not.toBe(target.cellId);
+    expect(pointer!.slots[0].pointerTargetId).toBe(target.cellId);
     expect(rootX).toBeDefined();
     expect(rootP).toBeDefined();
-    expect(rootX!.y + rootX!.height).toBeLessThanOrEqual(record.y);
-    expect(rootP!.y + rootP!.height).toBeLessThanOrEqual(record.y);
-    expectNoOverlap(scene, ['record', 'root']);
+    expect(rootX!.y + rootX!.height).toBeLessThanOrEqual(target.y);
+    expect(rootP!.y + rootP!.height).toBeLessThanOrEqual(pointer!.y);
+    expect(scene.edges.some((edge) => edge.fromNodeId === rootP!.id && edge.toNodeId === pointer!.id)).toBe(true);
+    expect(pointer!.slots[0].label).toBe('adresse');
+    expect(scene.edges.some((edge) =>
+      edge.fromNodeId === pointer!.id && edge.toNodeId === target.id && edge.label === 'adresse')).toBe(true);
+    expectNoOverlap(scene, ['record', 'root', 'null']);
   });
 
   it('place deux têtes partageant la même queue sans flèche arrière', () => {
@@ -168,7 +178,7 @@ int main() {
 
   it('affiche une boucle sans superposer les cellules', () => {
     const scene = sceneFor(CYCLE);
-    expect(scene.nodes.filter((node) => node.kind === 'record')).toHaveLength(2);
+    expect(scene.nodes.filter((node) => node.kind === 'record' && node.region === 'heap')).toHaveLength(2);
     expectNoOverlap(scene, ['record']);
   });
 

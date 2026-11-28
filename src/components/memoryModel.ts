@@ -38,7 +38,7 @@ function cellType(cell: Cell): string {
 
 function namesForCells(step: StepSnapshot, history: StepSnapshot[]): Map<string, string[]> {
   const names = new Map<string, string[]>();
-  const latestTargetByVariable = new Map<string, string | null>();
+  const latestTargetByVariable = new Map<string, { id: string | null; region: Cell['region'] | null }>();
   const add = (cellId: string, name: string) => {
     const existing = names.get(cellId) ?? [];
     if (!existing.includes(name)) names.set(cellId, [...existing, name]);
@@ -52,16 +52,19 @@ function namesForCells(step: StepSnapshot, history: StepSnapshot[]): Map<string,
 
       const pointer = cells.get(variable.cellId)?.slots.value;
       const targetId = pointer?.kind === 'pointer' ? pointer.cellId : null;
-      const previous = latestTargetByVariable.get(variable.name);
+      const previous = latestTargetByVariable.get(variable.name)?.id;
       if (previous && previous !== targetId) {
         names.set(previous, (names.get(previous) ?? []).filter((name) => name !== variable.name));
       }
-      latestTargetByVariable.set(variable.name, targetId);
+      latestTargetByVariable.set(variable.name, {
+        id: targetId,
+        region: targetId ? cells.get(targetId)?.region ?? null : null,
+      });
     }
   }
 
-  for (const [name, targetId] of latestTargetByVariable) {
-    if (targetId) add(targetId, name);
+  for (const [name, target] of latestTargetByVariable) {
+    if (target.id && target.region === 'heap') add(target.id, name);
   }
   for (const cell of step.cells) {
     if (cell.label) add(cell.id, cell.label);
@@ -78,12 +81,14 @@ function fieldValue(
     return { value: formatValue(value, cells), isNull: false };
   }
   if (value.cellId === null) {
-    return { value: 'NULL', target: 'aucune cible', isNull: true };
+    return { value: 'NULL', target: 'aucune variable pointée', isNull: true };
   }
   const target = cells.get(value.cellId);
   const targetNames = names.get(value.cellId) ?? [];
   const offset = value.offset ? `+${value.offset}` : '';
-  const description = targetNames.length > 0 ? `vers ${targetNames.join(', ')}` : 'vers une cellule anonyme';
+  const description = targetNames.length > 0
+    ? `variable pointée ${targetNames.join(', ')}`
+    : 'variable pointée anonyme';
   return {
     value: `${target?.address ?? 'adresse inconnue'}${offset}`,
     target: target?.freed ? `${description}, bloc libéré` : description,
@@ -111,7 +116,9 @@ export function buildMemoryModel(step: StepSnapshot, history: StepSnapshot[] = [
         names: names.get(cell.id) ?? [],
         fields: Object.entries(cell.slots).map(([key, value]) => ({
           key,
-          label: cell.type.kind === 'array' ? `[${key}]` : key,
+          label: cell.type.kind === 'pointer' && key === 'value'
+            ? 'adresse'
+            : cell.type.kind === 'array' ? `[${key}]` : key,
           ...fieldValue(value, cells, names),
         })),
         state: cell.freed ? 'freed' : changed.has(cell.id) ? 'changed' : 'stable',

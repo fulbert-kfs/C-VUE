@@ -24,7 +24,11 @@ export function MemoryMap({ step, history }: MemoryMapProps) {
   }
 
   return (
-    <section className="memory-map" aria-label="Carte des cellules de mémoire à cette étape">
+    <section
+      className="memory-map"
+      aria-label="Carte des cellules de mémoire à cette étape"
+      tabIndex={0}
+    >
       {model.regions.map((region) => (
         <section
           key={region.id}

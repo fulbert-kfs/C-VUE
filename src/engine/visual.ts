@@ -54,6 +54,7 @@ interface RootMeta {
   id: string;
   name: string;
   type: string;
+  cellId: string;
   targetCellId: string | null;
 }
 
@@ -206,7 +207,7 @@ function makeCellNode(cell: Cell, x: number, y: number, cells: Map<string, Cell>
     const pointer = asPointer(entry.value);
     return {
       key: entry.key,
-      label: entry.label,
+      label: cell.type.kind === 'pointer' && entry.key === 'value' ? 'adresse' : entry.label,
       valueText: slotText(entry.value, cells),
       pointerTargetId: pointer?.cellId ?? null,
       isPointer: pointer !== null,
@@ -328,14 +329,23 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
     const id = `root:${variable.name}:${index}`;
     if (variable.type.kind === 'pointer') {
       const pointer = asPointer(cell.slots.value);
-      if (pointer?.cellId && cells.has(pointer.cellId)) {
-        roots.push({ id, name: variable.name, type: 'pointeur', targetCellId: pointer.cellId });
-      } else {
-        roots.push({ id, name: variable.name, type: 'pointeur', targetCellId: null });
-      }
+      const targetCellId = pointer?.cellId && cells.has(pointer.cellId) ? pointer.cellId : null;
+      roots.push({
+        id,
+        name: variable.name,
+        type: 'pointeur',
+        cellId: variable.cellId,
+        targetCellId,
+      });
       return;
     }
-    roots.push({ id, name: variable.name, type: variable.type.kind, targetCellId: variable.cellId });
+    roots.push({
+      id,
+      name: variable.name,
+      type: variable.type.kind,
+      cellId: variable.cellId,
+      targetCellId: variable.cellId,
+    });
   });
 
   const positions = new Map<string, { x: number; y: number }>();
@@ -420,6 +430,52 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
     }
   }
 
+  const reserved: VisualNode[] = Array.from(positions.entries()).flatMap(([id, position]) => {
+    const cell = cells.get(id);
+    return cell ? [makeCellNode(cell, position.x, position.y, cells, changed)] : [];
+  });
+
+  const unplacedRoots = roots
+    .filter((root) => !positions.has(root.cellId) && cells.has(root.cellId))
+    .sort((a, b) => {
+      const targetX = (root: RootMeta) => root.targetCellId ? positions.get(root.targetCellId)?.x ?? 0 : 0;
+      return targetX(a) - targetX(b) || a.cellId.localeCompare(b.cellId);
+    });
+
+  for (const root of unplacedRoots) {
+    const cell = cells.get(root.cellId)!;
+    const target = root.targetCellId ? positions.get(root.targetCellId) : undefined;
+    const candidates: Array<{ x: number; y: number }> = [];
+    if (target) {
+      candidates.push(
+        { x: target.x, y: target.y + ROW_SPACING },
+        { x: target.x + COLUMN_SPACING, y: target.y },
+        { x: target.x, y: target.y - ROW_SPACING },
+        { x: target.x - COLUMN_SPACING, y: target.y },
+      );
+    }
+    for (let row = 0; row < 32; row += 1) {
+      for (let column = 0; column < 6; column += 1) {
+        candidates.push({
+          x: 210 + column * COLUMN_SPACING,
+          y: nonListY + row * ROW_SPACING,
+        });
+      }
+    }
+
+    let chosen = candidates[0];
+    for (const candidate of candidates) {
+      if (candidate.y < MIN_Y) continue;
+      const node = makeCellNode(cell, candidate.x, candidate.y, cells, changed);
+      if (!reserved.some((other) => intersects(node, other))) {
+        chosen = candidate;
+        break;
+      }
+    }
+    positions.set(root.cellId, chosen);
+    reserved.push(makeCellNode(cell, chosen.x, chosen.y, cells, changed));
+  }
+
   const nodes: VisualNode[] = Array.from(positions.entries()).map(([id, position]) => {
     const cell = cells.get(id)!;
     return makeCellNode(cell, position.x, position.y, cells, changed);
@@ -462,52 +518,25 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
         fromNodeId: node.id,
         toNodeId: targetId,
         fromSlotKey: entry.key,
-        label: entry.label,
+        label: cell.type.kind === 'pointer' && entry.key === 'value' ? 'adresse' : entry.label,
         dashed: pointer.cellId !== null && cells.get(pointer.cellId)?.freed === true,
       });
     }
   }
 
   roots.forEach((root) => {
-    const targetNode = root.targetCellId ? nodeByCellId.get(root.targetCellId) : undefined;
-    if (!targetNode) return;
+    const entryNode = nodeByCellId.get(root.cellId);
+    if (!entryNode) return;
 
-    const rootNode = placeRootAbove(targetNode, root, nodes);
+    const rootNode = placeRootAbove(entryNode, root, nodes);
     nodes.push(rootNode);
     edges.push({
       id: `${root.id}:entry`,
       fromNodeId: root.id,
-      toNodeId: targetNode.id,
+      toNodeId: entryNode.id,
       label: '',
       dashed: false,
     });
-  });
-
-  roots.forEach((root) => {
-    if (root.targetCellId) return;
-    const nullId = `nullroot:${root.id}`;
-    let pair: { rootNode: VisualNode; nullNode: VisualNode } | null = null;
-    for (let row = 0; row < 32; row += 1) {
-      const rootY = MIN_Y + row * (ROOT_HEIGHT + ROOT_GAP + 8);
-      const rootNode = markerNode(root.id, 'root', 72, rootY, ROOT_WIDTH, ROOT_HEIGHT, root.name, root.type);
-      const nullNode = markerNode(nullId, 'null', 210, rootY + 3, NULL_WIDTH, NULL_HEIGHT, 'NULL');
-      const group = [rootNode, nullNode];
-      if (!group.some((candidate) => nodes.some((node) => intersects(candidate, node)))) {
-        pair = { rootNode, nullNode };
-        break;
-      }
-    }
-
-    if (!pair) {
-      const rootY = MIN_Y + 32 * (ROOT_HEIGHT + ROOT_GAP + 8);
-      pair = {
-        rootNode: markerNode(root.id, 'root', 72, rootY, ROOT_WIDTH, ROOT_HEIGHT, root.name, root.type),
-        nullNode: markerNode(nullId, 'null', 210, rootY + 3, NULL_WIDTH, NULL_HEIGHT, 'NULL'),
-      };
-    }
-
-    nodes.push(pair.rootNode, pair.nullNode);
-    edges.push({ id: `${root.id}:entry`, fromNodeId: root.id, toNodeId: nullId, label: '', dashed: false });
   });
 
   const minY = Math.min(...nodes.map((node) => node.y));

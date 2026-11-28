@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import {
   CaretDown,
+  CaretLeft,
   CaretRight,
   FileCode,
   Folder,
@@ -14,6 +15,8 @@ interface FileExplorerProps {
   activeId: string | null;
   selectedId: string | null;
   onSelect: (id: string) => void;
+  onClearSelection: () => void;
+  onHide: () => void;
   onOpen: (id: string) => void;
   onCreate: (parentId: string | null, kind: 'file' | 'folder', name?: string) => void;
   onToggle: (id: string) => void;
@@ -54,6 +57,8 @@ export function FileExplorer({
   activeId,
   selectedId,
   onSelect,
+  onClearSelection,
+  onHide,
   onOpen,
   onCreate,
   onToggle,
@@ -245,6 +250,15 @@ export function FileExplorer({
           <button
             type="button"
             className="explorer-icon-button"
+            aria-label="Masquer l’explorateur"
+            title="Masquer l’explorateur"
+            onClick={onHide}
+          >
+            <CaretLeft size={14} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="explorer-icon-button"
             aria-label="Nouveau dossier"
             title="Nouveau dossier"
             onClick={() => startDraft('folder')}
@@ -262,7 +276,15 @@ export function FileExplorer({
           </button>
         </div>
       </div>
-      <div className="explorer-tree" ref={treeRef} role="tree" aria-label="Arborescence du projet">
+      <div
+        className="explorer-tree"
+        ref={treeRef}
+        role="tree"
+        aria-label="Arborescence du projet"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) onClearSelection();
+        }}
+      >
         {entries.map((entry) => renderEntries([entry]))}
         {draft?.parentId === null ? renderDraft(0) : null}
       </div>
