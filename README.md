@@ -71,9 +71,7 @@ Une syntaxe non prise en charge produit un message en français sur la ligne con
 - `src/engine/zip.ts` : génération de l'archive ZIP sans dépendance supplémentaire, avec CRC32 et noms de chemins assainis.
 - `public/c-vue-logo.svg` : marque carrée bleue utilisée dans l'en-tête et comme favicon.
 - `src/styles.css` : système visuel Atelier clair, thèmes clair et sombre, adaptations responsives et mouvement réduit.
-- `PRODUCT.md`, `DESIGN.md` et `.impeccable/design.json` : vérité produit et système de design.
-- `REVIEW.md` : revue finale et preuves de vérification.
-- `.qa/` : captures de contrôle bureau et mobile.
+- Les documents de cadrage, la revue finale, le système de design et les captures de contrôle restent locaux ; ils ne sont pas publiés dans le dépôt.
 
 ## Limites connues
 

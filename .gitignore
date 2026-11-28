@@ -3,3 +3,8 @@ dist/
 *.tsbuildinfo
 .DS_Store
 *.local
+.impeccable/
+.qa/
+DESIGN.md
+PRODUCT.md
+REVIEW.md
