@@ -201,7 +201,31 @@ function layoutList(cells: Map<string, Cell>, listCells: Set<string>, positions:
   }
 }
 
-function makeCellNode(cell: Cell, x: number, y: number, cells: Map<string, Cell>, changed: Set<string>): VisualNode {
+function namesForCells(step: StepSnapshot, cells: Map<string, Cell>): Map<string, string[]> {
+  const names = new Map<string, string[]>();
+  const add = (cellId: string | null, name: string) => {
+    if (!cellId || !cells.has(cellId)) return;
+    const existing = names.get(cellId) ?? [];
+    if (!existing.includes(name)) names.set(cellId, [...existing, name]);
+  };
+  for (const variable of step.variables) {
+    add(variable.cellId, variable.name);
+    if (variable.type.kind !== 'pointer') continue;
+    const pointer = asPointer(cells.get(variable.cellId)?.slots.value);
+    const targetId = pointer?.cellId ?? null;
+    if (targetId && cells.get(targetId)?.region === 'heap') add(targetId, variable.name);
+  }
+  return names;
+}
+
+function makeCellNode(
+  cell: Cell,
+  x: number,
+  y: number,
+  cells: Map<string, Cell>,
+  changed: Set<string>,
+  names: Map<string, string[]>,
+): VisualNode {
   const entries = slotEntries(cell);
   const slots = entries.map((entry) => {
     const pointer = asPointer(entry.value);
@@ -216,6 +240,10 @@ function makeCellNode(cell: Cell, x: number, y: number, cells: Map<string, Cell>
   const width = cell.type.kind === 'array'
     ? Math.max(CELL_WIDTH, cell.type.length * 56 + 44)
     : CELL_WIDTH;
+  const labels = names.get(cell.id) ?? [];
+  const title = cell.freed
+    ? 'LIBÉRÉ'
+    : labels.length > 0 ? `${cellTitle(cell)} · ${labels.join(', ')}` : cellTitle(cell);
   return {
     id: `cell:${cell.id}`,
     kind: 'record',
@@ -224,7 +252,7 @@ function makeCellNode(cell: Cell, x: number, y: number, cells: Map<string, Cell>
     y,
     width,
     height: HEADER_HEIGHT + Math.max(slots.length, 1) * SLOT_HEIGHT + 8,
-    title: cell.freed ? 'LIBÉRÉ' : cellTitle(cell),
+    title,
     subtitle: `${cell.address} · ${cell.size} o`,
     slots,
     changed: changed.has(cell.id),
@@ -308,6 +336,34 @@ function placeRootAbove(targetNode: VisualNode, root: RootMeta, nodes: VisualNod
   return placeMarker(candidates, (x, y) => markerNode(root.id, 'root', x, y, ROOT_WIDTH, ROOT_HEIGHT, root.name, root.type), nodes);
 }
 
+function listChain(roots: RootMeta[], cells: Map<string, Cell>, listCells: Set<string>): string | null {
+  const heads = roots.filter((root) => root.targetCellId && listCells.has(root.targetCellId));
+  if (heads.length === 0) return null;
+
+  const targets = new Set<string>();
+  for (const id of listCells) {
+    const next = nextCellId(cells.get(id), listCells);
+    if (next) targets.add(next);
+  }
+  const head = heads.find((root) => !targets.has(root.targetCellId!)) ?? heads[0];
+
+  const parts: string[] = [head.name];
+  const seen = new Set<string>();
+  let cursor: string | null = head.targetCellId;
+  while (cursor && listCells.has(cursor) && !seen.has(cursor)) {
+    seen.add(cursor);
+    const cell = cells.get(cursor)!;
+    const value = slotEntries(cell).find((entry) => entry.key === 'value');
+    const pointer = asPointer(cell.slots.next);
+    const nextLabel = pointer?.cellId == null
+      ? 'NULL'
+      : listCells.has(pointer.cellId) ? 'next' : pointerText(pointer, cells);
+    parts.push(`[${value ? slotText(value.value, cells) : '?'}|${nextLabel}]`);
+    cursor = pointer?.cellId ?? null;
+  }
+  return parts.join(' -> ');
+}
+
 function summaryFor(kind: VisualGraphKind, roots: number): string {
   switch (kind) {
     case 'list': return `Liste chaînée · ${roots} accès`;
@@ -321,6 +377,7 @@ function summaryFor(kind: VisualGraphKind, roots: number): string {
 export function buildVisualScene(step: StepSnapshot): VisualScene {
   const cells = new Map(step.cells.map((cell) => [cell.id, cell]));
   const changed = new Set(step.changedCellIds);
+  const names = namesForCells(step, cells);
   const roots: RootMeta[] = [];
 
   step.variables.forEach((variable, index) => {
@@ -360,6 +417,7 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
     }
   }
   if (listCells.size > 0) layoutList(cells, listCells, positions);
+  const chain = listCells.size > 0 ? listChain(roots, cells, listCells) : null;
 
   const listMaxY = listCells.size > 0
     ? Math.max(...Array.from(listCells).map((id) => positions.get(id)?.y ?? 158))
@@ -432,7 +490,7 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
 
   const reserved: VisualNode[] = Array.from(positions.entries()).flatMap(([id, position]) => {
     const cell = cells.get(id);
-    return cell ? [makeCellNode(cell, position.x, position.y, cells, changed)] : [];
+    return cell ? [makeCellNode(cell, position.x, position.y, cells, changed, names)] : [];
   });
 
   const unplacedRoots = roots
@@ -466,19 +524,19 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
     let chosen = candidates[0];
     for (const candidate of candidates) {
       if (candidate.y < MIN_Y) continue;
-      const node = makeCellNode(cell, candidate.x, candidate.y, cells, changed);
+      const node = makeCellNode(cell, candidate.x, candidate.y, cells, changed, names);
       if (!reserved.some((other) => intersects(node, other))) {
         chosen = candidate;
         break;
       }
     }
     positions.set(root.cellId, chosen);
-    reserved.push(makeCellNode(cell, chosen.x, chosen.y, cells, changed));
+    reserved.push(makeCellNode(cell, chosen.x, chosen.y, cells, changed, names));
   }
 
   const nodes: VisualNode[] = Array.from(positions.entries()).map(([id, position]) => {
     const cell = cells.get(id)!;
-    return makeCellNode(cell, position.x, position.y, cells, changed);
+    return makeCellNode(cell, position.x, position.y, cells, changed, names);
   });
 
   const edges: VisualEdge[] = [];
@@ -525,7 +583,10 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
   }
 
   roots.forEach((root) => {
-    const entryNode = nodeByCellId.get(root.cellId);
+    const entryCellId = root.targetCellId && listCells.has(root.targetCellId)
+      ? root.targetCellId
+      : root.cellId;
+    const entryNode = nodeByCellId.get(entryCellId);
     if (!entryNode) return;
 
     const rootNode = placeRootAbove(entryNode, root, nodes);
@@ -556,6 +617,6 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
     edges,
     width,
     height,
-    summary: summaryFor(dominantKind, roots.length),
+    summary: dominantKind === 'list' && chain ? chain : summaryFor(dominantKind, roots.length),
   };
 }

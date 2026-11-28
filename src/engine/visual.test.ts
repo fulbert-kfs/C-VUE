@@ -88,6 +88,7 @@ describe('scène visuelle', () => {
     expect(nextEdges).toHaveLength(2);
     expect(scene.nodes.some((node) => node.kind === 'null')).toBe(true);
     expect(scene.nodes.some((node) => node.kind === 'root' && node.title === 'b')).toBe(true);
+    expect(scene.summary).toBe('b -> [20|next] -> [10|NULL]');
   });
 
   it('aligne les nœuds du brief de gauche à droite sans chevauchement', () => {
@@ -105,6 +106,22 @@ describe('scène visuelle', () => {
     const nextEdge = scene.edges.find((edge) => edge.fromNodeId === twenty.id && edge.toNodeId === ten.id);
     expect(nextEdge?.label).toBe('next');
     expect(nextEdge?.fromSlotKey).toBe('next');
+
+    expect(scene.edges.some((edge) => edge.fromNodeId === rootB.id && edge.toNodeId === twenty.id)).toBe(true);
+    expect(scene.edges.some((edge) => edge.fromNodeId === rootA.id && edge.toNodeId === ten.id)).toBe(true);
+
+    const address = twenty.subtitle.split(' · ')[0];
+    const pointerB = scene.nodes.find((node) =>
+      node.kind === 'record' && node.title.startsWith('pointeur') && node.title.includes('b')
+      && node.slots.some((slot) => slot.valueText === address));
+    expect(pointerB).toBeDefined();
+    expect(scene.edges.some((edge) =>
+      edge.fromNodeId === pointerB!.id && edge.toNodeId === twenty.id && edge.label === 'adresse')).toBe(true);
+  });
+
+  it('résume la liste construite en boucle depuis sa tête', () => {
+    const scene = buildVisualScene(finalStep('build-list'));
+    expect(scene.summary).toBe('head -> [3|next] -> [2|next] -> [1|NULL]');
   });
 
   it('sépare une liste des variables ordinaires', () => {
@@ -143,7 +160,7 @@ int main() {
     const target = recordWithValue(scene, '12');
     const address = target.subtitle.split(' · ')[0];
     const pointer = scene.nodes.find((node) =>
-      node.kind === 'record' && node.title === 'pointeur' && node.slots.some((slot) => slot.valueText === address));
+      node.kind === 'record' && node.title.startsWith('pointeur') && node.slots.some((slot) => slot.valueText === address));
     const rootX = scene.nodes.find((node) => node.kind === 'root' && node.title === 'x');
     const rootP = scene.nodes.find((node) => node.kind === 'root' && node.title === 'p');
 
