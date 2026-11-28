@@ -78,3 +78,7 @@ Une syntaxe non prise en charge produit un message en français sur la ligne con
 - Le moteur ne couvre pas le préprocesseur, les bibliothèques système, l'arithmétique de pointeurs générale ni les entrées utilisateur.
 - Les programmes doivent rester de petite taille, adaptés à l'apprentissage. Une boucle trop longue est arrêtée avec une explication.
 - Le bundle JavaScript unique dépasse 500 kB, principalement à cause de CodeMirror et de l'interpréteur. Cela n'empêche pas l'usage local hors ligne.
+
+## Licence
+
+C-VUE est distribué sous licence MIT. Le texte complet figure dans `LICENSE`.
