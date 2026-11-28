@@ -20,11 +20,10 @@ import { MemoryMap } from './components/MemoryMap';
 import { MenuBar, type MenuAction } from './components/MenuBar';
 import { StructureView } from './components/StructureView';
 import { EXAMPLES } from './engine/examples';
-import { CVueError } from './engine/lexer';
-import { runProgram, type RunResult, type StepSnapshot } from './engine/interpreter';
+import { formatValue, typeName, type RunResult } from './engine/interpreter';
+import { safeRun } from './engine/runner';
 import { applyNodePositions, type NodePositions, type Point } from './engine/layoutGrid';
 import { buildVisualScene } from './engine/visual';
-import { buildProjectZip } from './engine/zip';
 import { clampZoom, DEFAULT_ZOOM, formatZoom, stepZoom, ZOOM_STEPS, type Zoom } from './engine/zoom';
 import {
   addEntry,
@@ -56,46 +55,6 @@ const STARTER_CODE = `int main() {
 }
 `;
 
-function startStep(): StepSnapshot {
-  return {
-    index: 0,
-    line: null,
-    explanation: 'Programme chargé. Appuyez sur « Exécuter » ou sur « Suivant ».',
-    kind: 'start',
-    cells: [],
-    frames: [],
-    activeFrameId: null,
-    variables: [],
-    output: [],
-    warnings: [],
-    changedCellIds: [],
-  };
-}
-
-function safeRun(source: string): RunResult {
-  try {
-    return runProgram(source);
-  } catch (error) {
-    if (error instanceof CVueError) {
-      const prefix = error.phase === 'lexe' ? 'Erreur de lecture' : 'Erreur d’analyse';
-      const message = `${prefix} : ${error.message}`;
-      const errorStep: StepSnapshot = {
-        ...startStep(),
-        index: 1,
-        line: error.line,
-        explanation: message,
-        kind: 'error',
-        warnings: [message],
-      };
-      return {
-        steps: [startStep(), errorStep],
-        error: { line: error.line, message },
-      };
-    }
-    throw error;
-  }
-}
-
 const STORAGE_PREFIX = 'cvue.';
 const LEGACY_STORAGE_PREFIX = 'cscope.';
 
@@ -115,6 +74,21 @@ function store(key: string, value: string): void {
   } catch {
     // Storage can be unavailable in private browsing. The app still works in memory.
   }
+}
+
+function readBreakpoints(fileId: string): Set<number> {
+  const raw = readStored(`breakpoints.${fileId}`, readStored('breakpoints', '[]'));
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((line): line is number => Number.isInteger(line) && line > 0));
+  } catch {
+    return new Set();
+  }
+}
+
+function storeBreakpoints(fileId: string, lines: Set<number>): void {
+  store(`breakpoints.${fileId}`, JSON.stringify([...lines].sort((a, b) => a - b)));
 }
 
 const DEFAULT_VISUAL_WIDTH = 640;
@@ -211,6 +185,8 @@ export default function App() {
   const [visualMode, setVisualMode] = useState<VisualMode>('structure');
   const [zoom, setZoom] = useState<Zoom>(() => clampZoom(Number(readStored('zoom', String(DEFAULT_ZOOM)))));
   const [breakpoints, setBreakpoints] = useState<Set<number>>(() => new Set());
+  const breakpointsRef = useRef(breakpoints);
+  breakpointsRef.current = breakpoints;
   const [cursorLine, setCursorLine] = useState(1);
   const [dialog, setDialog] = useState<'examples' | 'help' | null>(null);
   const [toast, setToast] = useState('');
@@ -236,7 +212,14 @@ export default function App() {
   const code = activeFile?.code ?? '';
   const exampleId = activeFile?.exampleId ?? 'custom';
 
-  const result = useMemo(() => safeRun(code), [code]);
+  const [programInput, setProgramInput] = useState(() => readStored('program-input', ''));
+  const [result, setResult] = useState<RunResult>(() => safeRun(code, programInput));
+  const [analyzing, setAnalyzing] = useState(false);
+  const workerRef = useRef<Worker | null>(null);
+  const runRequestRef = useRef(0);
+  const latestRun = useRef({ code, input: programInput });
+  latestRun.current = { code, input: programInput };
+
   const steps = result.steps;
   const safeIndex = Math.min(stepIndex, steps.length - 1);
   const step = steps[safeIndex];
@@ -245,10 +228,79 @@ export default function App() {
   const baseScene = useMemo(() => buildVisualScene(step), [step]);
   const scene = useMemo(() => applyNodePositions(baseScene, nodePositions), [baseScene, nodePositions]);
   const errorLine = result.error?.line ?? null;
+  const hoverInfo = useMemo(() => {
+    const cells = new Map(step.cells.map((cell) => [cell.id, cell]));
+    const info: Record<string, { type: string; value: string; address: string }> = {};
+    for (const variable of step.variables) {
+      const cell = cells.get(variable.cellId);
+      if (!cell) continue;
+      info[variable.name] = {
+        type: typeName(variable.type),
+        value: cell.type.kind === 'struct' || cell.type.kind === 'array'
+          ? cell.address
+          : formatValue(cell.slots.value ?? { kind: 'void' }, cells),
+        address: cell.address,
+      };
+    }
+    return info;
+  }, [step]);
 
   useEffect(() => {
-    store('workspace', JSON.stringify(workspace));
+    try {
+      const worker = new Worker(new URL('./engine/runner.worker.ts', import.meta.url), { type: 'module' });
+      worker.onmessage = (event: MessageEvent<{ id: number; result: RunResult }>) => {
+        if (event.data.id !== runRequestRef.current) return;
+        setResult(event.data.result);
+        setAnalyzing(false);
+      };
+      worker.onerror = () => {
+        worker.terminate();
+        workerRef.current = null;
+        setResult(safeRun(latestRun.current.code, latestRun.current.input));
+        setAnalyzing(false);
+      };
+      workerRef.current = worker;
+      return () => {
+        worker.terminate();
+        workerRef.current = null;
+      };
+    } catch {
+      workerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    const id = ++runRequestRef.current;
+    setAnalyzing(true);
+    const timer = window.setTimeout(() => {
+      if (workerRef.current) workerRef.current.postMessage({ id, code, input: programInput });
+      else {
+        setResult(safeRun(code, programInput));
+        setAnalyzing(false);
+      }
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [code, programInput]);
+
+  useEffect(() => {
+    store('program-input', programInput);
+  }, [programInput]);
+
+  const workspaceRef = useRef(workspace);
+  workspaceRef.current = workspace;
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      store('workspace', JSON.stringify(workspaceRef.current));
+    }, 300);
+    return () => window.clearTimeout(timer);
   }, [workspace]);
+
+  useEffect(() => {
+    const flush = () => store('workspace', JSON.stringify(workspaceRef.current));
+    window.addEventListener('pagehide', flush);
+    return () => window.removeEventListener('pagehide', flush);
+  }, []);
 
   useEffect(() => {
     if (selectedEntryId && !findEntry(workspace.entries, selectedEntryId)) {
@@ -269,6 +321,14 @@ export default function App() {
     setStepIndex(0);
     setPlaying(false);
   }, [activeFile?.id, code]);
+
+  useEffect(() => {
+    setBreakpoints(activeFile ? readBreakpoints(activeFile.id) : new Set());
+  }, [activeFile?.id]);
+
+  useEffect(() => {
+    if (activeFile) storeBreakpoints(activeFile.id, breakpointsRef.current);
+  }, [breakpoints]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -467,7 +527,6 @@ export default function App() {
     if (entry?.kind !== 'file') return;
     setWorkspace((current) => ({ ...current, activeId: id }));
     setSelectedEntryId(id);
-    setBreakpoints(new Set());
   }, [workspace.entries]);
 
   const createEntry = useCallback((
@@ -489,7 +548,6 @@ export default function App() {
       };
     });
     setSelectedEntryId(id);
-    if (kind === 'file') setBreakpoints(new Set());
   }, []);
 
   const toggleFolder = useCallback((id: string) => {
@@ -520,7 +578,6 @@ export default function App() {
       return { entries, activeId: keepActive ? current.activeId : files[0]?.id ?? null };
     });
     if (selectedEntryId === id) setSelectedEntryId(null);
-    setBreakpoints(new Set());
   }, [selectedEntryId]);
 
   const selectExample = useCallback((id: string) => {
@@ -552,21 +609,26 @@ export default function App() {
     setToast('Fichier C téléchargé.');
   }, [code, activeFile?.name]);
 
-  const downloadProject = useCallback(() => {
+  const downloadProject = useCallback(async () => {
     const files = listFiles(workspace.entries);
     if (files.length === 0) {
       setToast('Aucun fichier à télécharger.');
       return;
     }
-    const zip = buildProjectZip(workspace.entries);
-    const blob = new Blob([zip], { type: 'application/zip' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = 'c-vue-projet.zip';
-    anchor.click();
-    URL.revokeObjectURL(url);
-    setToast('Projet téléchargé au format ZIP.');
+    try {
+      const { buildProjectZip } = await import('./engine/zip');
+      const zip = buildProjectZip(workspace.entries);
+      const blob = new Blob([zip], { type: 'application/zip' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = 'c-vue-projet.zip';
+      anchor.click();
+      URL.revokeObjectURL(url);
+      setToast('Projet téléchargé au format ZIP.');
+    } catch {
+      setToast('Impossible de créer l’archive ZIP.');
+    }
   }, [workspace.entries]);
 
   const handleMenuAction = useCallback((action: MenuAction) => {
@@ -677,7 +739,13 @@ export default function App() {
               closeLabel="Masquer les panneaux"
               onToggleCollapse={() => setPanelsOpen(false)}
             >
-              <Inspector step={step} />
+              <Inspector
+                step={step}
+                steps={steps}
+                currentIndex={safeIndex}
+                onSeek={(index) => { setPlaying(false); setStepIndex(index); }}
+                analyzing={analyzing}
+              />
             </MacWindow>
           ) : null}
 
@@ -737,6 +805,8 @@ export default function App() {
                   onChange={updateCode}
                   activeLine={step.line}
                   errorLine={errorLine}
+                  errorMessage={result.error?.message ?? null}
+                  hoverInfo={hoverInfo}
                   breakpoints={breakpoints}
                   onToggleBreakpoint={toggleBreakpoint}
                   onCursorLineChange={setCursorLine}
@@ -762,7 +832,7 @@ export default function App() {
               closeLabel="Masquer les panneaux"
               onToggleCollapse={() => setPanelsOpen(false)}
             >
-              <ConsoleOutput output={step.output} />
+              <ConsoleOutput output={step.output} input={programInput} onInputChange={setProgramInput} />
             </MacWindow>
           ) : null}
         </div>
@@ -928,7 +998,7 @@ export default function App() {
             </p>
             <h3>Fichiers et dossiers</h3>
             <p>
-              L'explorateur à gauche de l'éditeur contient les six exemples. Sélectionnez un dossier,
+              L'explorateur à gauche de l'éditeur contient les huit exemples. Sélectionnez un dossier,
               puis utilisez les boutons du haut ou le menu d'une ligne pour créer un fichier ou un
               dossier imbriqué. Cliquez sur un fichier pour l'ouvrir, et utilisez le menu d'une
               ligne pour le renommer ou le supprimer. Le code de chaque fichier et l'arborescence sont
@@ -950,9 +1020,10 @@ export default function App() {
             </p>
             <h3>Sous-ensemble C pris en charge</h3>
             <p>
-              Types int, char, float, double, pointeurs, tableaux et structures. Déclarations,
-              affectations, if, while, for, return, break, continue, malloc(sizeof(Type)), calloc,
-              free, printf et fonctions définies dans le fichier.
+              Types char, short, int, long, long long, unsigned, float, double, pointeurs, tableaux
+              et structures. Déclarations, affectations, conversions explicites, if, while, for,
+              return, break, continue, malloc(sizeof(Type)), calloc, free, printf, scanf, macros
+              objet, variables const et fonctions définies dans le fichier.
             </p>
             <p>
               Le moteur est un interpréteur pédagogique, pas un compilateur C. Une instruction non

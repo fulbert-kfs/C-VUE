@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionContext } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { cpp } from '@codemirror/lang-cpp';
+import { linter, setDiagnostics, type Diagnostic } from '@codemirror/lint';
 import { HighlightStyle, bracketMatching, indentOnInput, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
 import { Compartment, EditorState, StateEffect, StateField, type Extension } from '@codemirror/state';
@@ -12,17 +13,26 @@ import {
   drawSelection,
   gutter,
   highlightActiveLineGutter,
+  hoverTooltip,
   keymap,
   lineNumbers,
   type DecorationSet,
   type ViewUpdate,
 } from '@codemirror/view';
 
+export interface VariableHoverInfo {
+  type: string;
+  value: string;
+  address: string;
+}
+
 interface CodeEditorProps {
   code: string;
   onChange: (code: string) => void;
   activeLine: number | null;
   errorLine: number | null;
+  errorMessage: string | null;
+  hoverInfo: Record<string, VariableHoverInfo>;
   breakpoints: Set<number>;
   onToggleBreakpoint: (line: number) => void;
   onCursorLineChange: (line: number) => void;
@@ -34,16 +44,26 @@ interface CodeEditorProps {
 
 const KEYWORDS = [
   'int', 'char', 'float', 'double', 'void', 'struct', 'typedef', 'const',
+  'short', 'long', 'signed', 'unsigned',
   'if', 'else', 'while', 'for', 'return', 'break', 'continue', 'sizeof', 'NULL',
-  'malloc', 'calloc', 'free', 'printf',
+  'printf', 'scanf', 'puts', 'putchar', 'malloc', 'calloc', 'free', 'abs', 'labs',
+  'strlen', 'strcmp', 'strcpy', 'strcat',
+  'sqrt', 'pow', 'fabs', 'floor', 'ceil', 'round', 'log', 'exp',
+  'isalpha', 'isdigit', 'isalnum', 'isspace', 'tolower', 'toupper',
+  'EOF', 'EXIT_SUCCESS', 'EXIT_FAILURE', 'INT_MAX', 'UINT_MAX', 'M_PI', 'M_E',
 ];
 
 const SNIPPETS = [
   { label: 'for', apply: 'for (int i = 0; i < 10; i++) {\n  \n}', detail: 'boucle for', type: 'keyword' },
   { label: 'while', apply: 'while (condition) {\n  \n}', detail: 'boucle while', type: 'keyword' },
   { label: 'if', apply: 'if (condition) {\n  \n}', detail: 'condition', type: 'keyword' },
+  { label: 'include', apply: '#include <stdio.h>\n', detail: 'en-tête de bibliothèque', type: 'keyword' },
+  { label: 'define', apply: '#define TAILLE 10\n', detail: 'macro objet', type: 'keyword' },
   { label: 'malloc', apply: 'malloc(sizeof(Type))', detail: 'allocation sur le tas', type: 'function' },
   { label: 'printf', apply: 'printf("%d\\n", valeur);', detail: 'affichage', type: 'function' },
+  { label: 'scanf', apply: 'scanf("%d", &valeur);', detail: 'lecture depuis l’entrée simulée', type: 'function' },
+  { label: 'strlen', apply: 'strlen(texte)', detail: 'longueur de chaîne', type: 'function' },
+  { label: 'sqrt', apply: 'sqrt(valeur)', detail: 'racine carrée (math.h)', type: 'function' },
 ];
 
 function cCompletions(context: CompletionContext) {
@@ -62,6 +82,37 @@ function cCompletions(context: CompletionContext) {
         .map((label) => ({ label, type: 'variable', detail: 'dans ce fichier' })),
     ],
   };
+}
+
+function hoverTooltipSource(info: Record<string, VariableHoverInfo>) {
+  return hoverTooltip((view, pos) => {
+    const word = view.state.wordAt(pos);
+    if (!word) return null;
+    const name = view.state.sliceDoc(word.from, word.to);
+    const details = info[name];
+    if (!details) return null;
+    return {
+      pos: word.from,
+      end: word.to,
+      above: true,
+      create() {
+        const dom = document.createElement('div');
+        dom.className = 'cm-hoverCard';
+        const title = document.createElement('strong');
+        title.textContent = name;
+        const type = document.createElement('span');
+        type.className = 'hover-type';
+        type.textContent = details.type;
+        const value = document.createElement('code');
+        value.textContent = details.value;
+        const address = document.createElement('span');
+        address.className = 'hover-address';
+        address.textContent = details.address;
+        dom.append(title, type, value, address);
+        return { dom };
+      },
+    };
+  });
 }
 
 const setHighlight = StateEffect.define<{ line: number | null; error: boolean }>();
@@ -149,6 +200,9 @@ const editorTheme = EditorView.theme({
   '.cm-activeLineGutter': { backgroundColor: 'var(--code-active-gutter)', color: 'var(--ink)' },
   '.cm-currentLine': { backgroundColor: 'var(--code-active)', boxShadow: 'inset 2px 0 0 var(--accent)' },
   '.cm-errorLine': { backgroundColor: 'var(--error-bg)', boxShadow: 'inset 2px 0 0 var(--error)' },
+  '.cm-lintRange-error': { backgroundImage: 'none', borderBottom: '2px wavy var(--error)' },
+  '.cm-diagnostic': { padding: '6px 8px', fontFamily: '"Manrope", sans-serif', fontSize: '12px' },
+  '.cm-diagnostic-error': { borderLeft: '3px solid var(--error)' },
   '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { backgroundColor: 'var(--selection)' },
   '.cm-breakpointGutter': { width: '22px', cursor: 'pointer' },
   '.cm-breakpointGutter .cm-gutterElement': { display: 'flex', alignItems: 'center', justifyContent: 'center' },
@@ -167,6 +221,14 @@ const editorTheme = EditorView.theme({
     fontFamily: '"Manrope", sans-serif', fontSize: '12px', borderRadius: '8px',
     boxShadow: '0 8px 24px var(--shadow)',
   },
+  '.cm-tooltip.cm-tooltip-hover': { padding: '0', maxWidth: '280px' },
+  '.cm-hoverCard': {
+    display: 'grid', gap: '3px', padding: '8px 10px',
+    fontFamily: '"JetBrains Mono", monospace', fontSize: '11px', lineHeight: '1.5',
+  },
+  '.cm-hoverCard strong': { color: 'var(--accent)', fontSize: '12px' },
+  '.cm-hoverCard .hover-type': { color: 'var(--code-type)', fontWeight: '600' },
+  '.cm-hoverCard .hover-address': { color: 'var(--ink-muted)' },
   '.cm-tooltip-autocomplete ul li[aria-selected]': { backgroundColor: 'var(--accent)', color: 'var(--accent-ink)' },
   '.cm-completionLabel': { fontFamily: '"JetBrains Mono", monospace', fontSize: '12px' },
   '.cm-completionDetail': { fontFamily: '"Manrope", sans-serif', fontSize: '10px', color: 'var(--ink-muted)' },
@@ -183,11 +245,14 @@ const codeHighlight = HighlightStyle.define([
 ]);
 
 export function CodeEditor({
-  code, onChange, activeLine, errorLine, breakpoints, onToggleBreakpoint, onCursorLineChange, onRun, onStep, onStepBack, onReset,
+  code, onChange, activeLine, errorLine, errorMessage, hoverInfo, breakpoints, onToggleBreakpoint, onCursorLineChange, onRun, onStep, onStepBack, onReset,
 }: CodeEditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const breakpointsCompartment = useRef(new Compartment());
+  const hoverCompartment = useRef(new Compartment());
+  const currentHoverInfo = useRef(hoverInfo);
+  currentHoverInfo.current = hoverInfo;
   const callbacks = useRef({ onChange, onToggleBreakpoint, onCursorLineChange, onRun, onStep, onStepBack, onReset });
   const currentBreakpoints = useRef(breakpoints);
   callbacks.current = { onChange, onToggleBreakpoint, onCursorLineChange, onRun, onStep, onStepBack, onReset };
@@ -220,7 +285,9 @@ export function CodeEditor({
       bracketMatching(),
       closeBrackets(),
       autocompletion({ override: [cCompletions], activateOnTyping: true }),
+      hoverCompartment.current.of(hoverTooltipSource(currentHoverInfo.current)),
       cpp(),
+      linter(null),
       syntaxHighlighting(codeHighlight),
       editorTheme,
       highlightField,
@@ -277,8 +344,31 @@ export function CodeEditor({
   useEffect(() => {
     const editor = view.current;
     if (!editor) return;
+    editor.dispatch({ effects: hoverCompartment.current.reconfigure(hoverTooltipSource(hoverInfo)) });
+  }, [hoverInfo]);
+
+  useEffect(() => {
+    const editor = view.current;
+    if (!editor) return;
     editor.dispatch({ effects: setHighlight.of({ line: errorLine ?? activeLine, error: errorLine !== null }) });
   }, [activeLine, errorLine]);
+
+  useEffect(() => {
+    const editor = view.current;
+    if (!editor) return;
+    const diagnostics: Diagnostic[] = [];
+    if (errorLine !== null && errorMessage) {
+      const line = editor.state.doc.line(Math.min(Math.max(errorLine, 1), editor.state.doc.lines));
+      diagnostics.push({
+        from: line.from,
+        to: line.to,
+        severity: 'error',
+        source: 'C-VUE',
+        message: errorMessage,
+      });
+    }
+    editor.dispatch(setDiagnostics(editor.state, diagnostics));
+  }, [errorLine, errorMessage]);
 
   return <div className="code-editor" ref={host} />;
 }

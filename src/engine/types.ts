@@ -1,4 +1,11 @@
-export type PrimitiveName = 'int' | 'char' | 'float' | 'double' | 'void';
+export type PrimitiveName =
+  | 'void'
+  | 'char' | 'signed char' | 'unsigned char'
+  | 'short' | 'unsigned short'
+  | 'int' | 'unsigned int'
+  | 'long' | 'unsigned long'
+  | 'long long' | 'unsigned long long'
+  | 'float' | 'double' | 'long double';
 
 export type CType =
   | { kind: 'primitive'; name: PrimitiveName }
@@ -26,6 +33,8 @@ export interface Program {
   typedefs: Record<string, CType>;
   globals: Stmt[];
   functions: Record<string, FunctionDef>;
+  includes: string[];
+  macros: Record<string, string>;
 }
 
 export interface FunctionDef {
@@ -53,6 +62,7 @@ export interface DeclStmt {
   name: string;
   init?: Expr;
   arraySize?: Expr;
+  isConst?: boolean;
   line: number;
 }
 
@@ -121,12 +131,14 @@ export type Expr =
   | IndexExpr
   | CallExpr
   | PostfixExpr
+  | CastExpr
   | InitListExpr
   | CharExpr;
 
 export interface NumberExpr {
   kind: 'number';
   value: number;
+  bigint?: bigint;
   line: number;
 }
 
@@ -212,6 +224,13 @@ export interface PostfixExpr {
   line: number;
 }
 
+export interface CastExpr {
+  kind: 'cast';
+  type: CType;
+  expr: Expr;
+  line: number;
+}
+
 export interface InitListExpr {
   kind: 'initList';
   items: Expr[];
@@ -229,4 +248,5 @@ export interface Token {
   value: string;
   line: number;
   pos: number;
+  suffix?: string;
 }

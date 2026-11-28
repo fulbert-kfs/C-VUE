@@ -253,15 +253,6 @@ export function FileExplorer({
           <button
             type="button"
             className="explorer-icon-button"
-            aria-label="Masquer l’explorateur"
-            title="Masquer l’explorateur"
-            onClick={onHide}
-          >
-            <CaretLeft size={14} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="explorer-icon-button"
             aria-label="Télécharger le projet (.zip)"
             title="Télécharger le projet (.zip)"
             onClick={onDownloadProject}
@@ -285,6 +276,15 @@ export function FileExplorer({
             onClick={() => startDraft('file')}
           >
             <FileCode size={14} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="explorer-icon-button"
+            aria-label="Masquer l’explorateur"
+            title="Masquer l’explorateur"
+            onClick={onHide}
+          >
+            <CaretLeft size={14} aria-hidden="true" />
           </button>
         </div>
       </div>

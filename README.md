@@ -23,13 +23,14 @@ npx vitest run
 ## Ce que contient l'atelier
 
 - Éditeur CodeMirror plein écran avec coloration C, autocomplétion et points d'arrêt posés directement dans la marge du code, comme dans VSCode.
-- Explorateur de fichiers intégré : dossiers imbriqués, fichiers C, création dans le dossier sélectionné ou à la racine après un clic dans le vide, renommage et suppression, avec les six exemples fournis dans le dossier `Exemples`. Le bouton d'en-tête ou le menu `Affichage` permet de masquer puis de réafficher l'explorateur.
+- Explorateur de fichiers intégré : dossiers imbriqués, fichiers C, création dans le dossier sélectionné ou à la racine après un clic dans le vide, renommage et suppression, avec les huit exemples fournis dans le dossier `Exemples`. Le bouton d'en-tête ou le menu `Affichage` permet de masquer puis de réafficher l'explorateur.
 - Téléchargement du projet au format ZIP, depuis le menu `Fichier` ou le bouton de l'en-tête de l'explorateur. L'archive conserve l'arborescence et le code des fichiers créés, mais exclut le dossier d'exemples fourni avec l'atelier. Le fichier C actif peut toujours être téléchargé seul depuis `Fichier`.
 - Disposition VSCode : `Alt+J` affiche l'inspecteur à gauche et la console à droite autour de l'éditeur. Le bouton en haut à droite ouvre la visualisation dans un volet latéral refermable et redimensionnable par son bord gauche.
-- Exécution pas à pas avec lecture automatique, vitesse réglable, marche arrière et timeline complète.
+- Exécution pas à pas avec lecture automatique, vitesse réglable, marche arrière et parcours filtrable (mémoire, sorties, contrôle, erreurs) dans l'onglet « Parcours » de l'inspecteur. Les points d'arrêt sont conservés par fichier.
+- Diagnostics dans l'éditeur : ligne d'erreur soulignée avec le message au survol, et infobulle sur une variable affichant son type, sa valeur courante et son adresse. Le moteur tourne dans un Web Worker avec un cache LRU ; la saisie est analysée après 180 ms d'inactivité et l'affichage signale l'analyse en cours.
 - Vue Structure pour les listes, arbres et tableaux, avec nœuds déplaçables sur une grille magnétique qui refuse les chevauchements. Chaque nœud du tas porte le nom de la variable qui l'accède. La chaîne de la liste, par exemple `b -> [20|next] -> [10|NULL]`, figure dans la description accessible du schéma ; l'en-tête et la légende du volet gardent un libellé court qui ne change pas à chaque étape. Vue Mémoire en fiches séparées par région, avec adresses, noms de variables, champs lisibles et cibles des pointeurs. Une variable pointeur vers un type primitif possède sa propre fiche : son champ `adresse` contient l'adresse de la variable pointée, nommée dans la fiche. Un pointeur vers un nœud de liste n'a pas de fiche d'adresse : le nœud du tas et sa flèche `next` suffisent. Zoom de 50 % à 200 % sur le dessin central, avec retour à 100 %, légende de taille fixe et défilement horizontal du dessin agrandi.
 - Explications françaises à chaque étape et console de sortie.
-- Six exemples pédagogiques, dont l'exemple exact `b->next = a` du brief.
+- Huit exemples pédagogiques, dont l'exemple exact `b->next = a` du brief, un exemple sur les entiers et les bibliothèques et un exemple sur les macros, `const` et `scanf`.
 - Thèmes clair et sombre, avec un bouton `Sombre` ou `Clair` dans l'en-tête et une entrée du menu `Affichage`. Raccourcis clavier et persistance locale de l'arborescence, du code de chaque fichier, du thème, du zoom, de la largeur du volet, de la visibilité de l'explorateur et de la disposition du schéma sous les clés `cvue.*`. Les anciennes clés `cscope.*` sont lues et migrées automatiquement.
 - Détection des blocs libérés et des fuites, avec avertissements visibles dans l'inspecteur.
 
@@ -37,11 +38,15 @@ npx vitest run
 
 Le moteur est un interpréteur pédagogique, pas un compilateur C. Il prend en charge :
 
-- types `int`, `char`, `float`, `double`, `void`, `struct`, `typedef`, pointeurs et tableaux ;
+- types entiers `char`, `short`, `int`, `long`, `long long` et leurs variantes `signed`/`unsigned` (par exemple `unsigned short`, `unsigned long long int`), plus `float`, `double`, `void`, `struct`, `typedef`, pointeurs et tableaux ;
+- suffixes numériques `U`, `L`, `LL` et `f`, par exemple `42U`, `1000000L`, `5000000000LL`, `3.14f` ; les tailles affichées sont `short` 2 octets, `int`/`unsigned` 4 octets et `long`/`long long` 8 octets. Les valeurs `long` et `long long` sont stockées en `BigInt` : elles restent exactes au-delà de 2^53 ;
+- conversions explicites `(int)`, `(unsigned)`, `(short)`, `(long long)`, etc. ;
+- macros objet `#define NOM valeur` (substituées avant l'analyse, chaînes et commentaires exclus) et variables `const` non modifiables ;
 - déclarations, affectations, initialisations entre accolades et opérateurs courants ;
 - `if`, `else`, `while`, `for`, `break`, `continue`, `return` et fonctions définies dans le fichier ;
 - `&`, `*`, `.`, `->`, indexation, `sizeof`, `NULL`, `malloc` et `free` ;
-- `printf` avec `%d`, `%c`, `%f`, `%s` et `%p`.
+- directives `#include <...>` pour `stdio.h`, `stdlib.h`, `string.h`, `math.h`, `ctype.h` et `limits.h`. Elles rendent disponibles `printf`/`scanf`/`puts`/`putchar`, `malloc`/`calloc`/`free`/`abs`/`labs`, `strlen`/`strcmp`/`strcpy`/`strcat`, `sqrt`/`pow`/`fabs`/`floor`/`ceil`/`round`/`log`/`exp`, les fonctions `ctype` et les constantes `INT_MAX`, `UINT_MAX`, `M_PI`, etc. `scanf` lit depuis le champ « Entrée simulée » de la console. `printf`, `puts`, `malloc`, `calloc` et `free` restent utilisables sans inclusion pour les programmes existants ;
+- `printf` avec `%d`, `%c`, `%f`, `%s`, `%p`, `%x`, `%u` et les modificateurs de longueur (`%ld`, `%lld`, `%zu`) ou la précision (`%.2f`).
 
 Une syntaxe non prise en charge produit un message en français sur la ligne concernée. Le programme ne continue pas avec un résultat silencieusement faux.
 
@@ -75,9 +80,10 @@ Une syntaxe non prise en charge produit un message en français sur la ligne con
 
 ## Limites connues
 
-- Le moteur ne couvre pas le préprocesseur, les bibliothèques système, l'arithmétique de pointeurs générale ni les entrées utilisateur.
+- Le moteur ne couvre pas les macros à paramètres (`#define F(x) ...`), les autres directives du préprocesseur, les bibliothèques système hors de la liste ci-dessus ni l'arithmétique de pointeurs générale.
+- Les constantes `LONG_MAX`/`LLONG_MAX` ne sont pas fournies dans `limits.h`. Les conversions de pointeur et les types `const` sur pointeur sont approximés.
 - Les programmes doivent rester de petite taille, adaptés à l'apprentissage. Une boucle trop longue est arrêtée avec une explication.
-- Le bundle JavaScript unique dépasse 500 kB, principalement à cause de CodeMirror et de l'interpréteur. Cela n'empêche pas l'usage local hors ligne.
+- Le bundle est découpé en chunks (React, CodeMirror, moteur, ZIP) pour limiter le téléchargement initial. L'archive ZIP est chargée à la demande.
 
 ## Licence
 

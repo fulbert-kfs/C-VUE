@@ -429,8 +429,30 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
     : 0;
   const nonListY = listCells.size > 0 ? listMaxY + ROW_SPACING + 40 : 120;
 
-  let arraySlot = 0;
-  let genericSlot = 0;
+  const placed: VisualNode[] = Array.from(positions.entries()).flatMap(([id, position]) => {
+    const cell = cells.get(id);
+    return cell ? [makeCellNode(cell, position.x, position.y, cells, changed, names)] : [];
+  });
+
+  /** Place une cellule sur la première position de la grille qui ne chevauche rien. */
+  const placeFresh = (id: string): void => {
+    const cell = cells.get(id);
+    if (!cell) return;
+    let chosen = { x: 210, y: nonListY };
+    for (let row = 0; row < 32; row += 1) {
+      for (let column = 0; column < 6; column += 1) {
+        const candidate = { x: 210 + column * COLUMN_SPACING, y: nonListY + row * ROW_SPACING };
+        if (candidate.y < MIN_Y) continue;
+        const node = makeCellNode(cell, candidate.x, candidate.y, cells, changed, names);
+        if (placed.some((other) => intersects(node, other))) continue;
+        chosen = candidate;
+        row = 32;
+        break;
+      }
+    }
+    positions.set(id, chosen);
+    placed.push(makeCellNode(cell, chosen.x, chosen.y, cells, changed, names));
+  };
 
   for (const root of roots) {
     if (!root.targetCellId) continue;
@@ -445,10 +467,7 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
     const fresh = Array.from(graph).filter((id) => !positions.has(id));
 
     if (kind === 'array') {
-      fresh.forEach((id) => {
-        positions.set(id, { x: 210, y: nonListY + arraySlot * ROW_SPACING });
-        arraySlot += 1;
-      });
+      fresh.forEach(placeFresh);
       continue;
     }
 
@@ -475,21 +494,23 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
         return y;
       };
       place(root.targetCellId, 0, new Set());
+      fresh.forEach((id) => {
+        const position = positions.get(id);
+        if (!position) return;
+        const cell = cells.get(id);
+        if (cell) placed.push(makeCellNode(cell, position.x, position.y, cells, changed, names));
+      });
       continue;
     }
 
-    fresh.forEach((id) => {
-      positions.set(id, {
-        x: 210 + (genericSlot % 3) * COLUMN_SPACING,
-        y: nonListY + Math.floor(genericSlot / 3) * ROW_SPACING,
-      });
-      genericSlot += 1;
-    });
+    fresh.forEach(placeFresh);
   }
 
   for (const root of roots) {
     if (root.targetCellId && !positions.has(root.targetCellId)) {
       positions.set(root.targetCellId, { x: 210, y: nonListY + 8 });
+      const cell = cells.get(root.targetCellId);
+      if (cell) placed.push(makeCellNode(cell, 210, nonListY + 8, cells, changed, names));
     }
   }
 
