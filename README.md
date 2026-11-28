@@ -1,0 +1,74 @@
+# C Scope
+
+C Scope est un atelier local pour apprendre le C en voyant la mémoire changer pendant l'exécution. Le code et le schéma sont synchronisés à chaque étape : variables, pile, tas, pointeurs, tableaux, listes et arbres.
+
+## Démarrage
+
+```bash
+cd ~/projets
+npm install
+npm run dev
+```
+
+Ouvrez ensuite l'adresse affichée par Vite, par défaut `http://localhost:5173/`. Après l'installation, l'application fonctionne sans service externe.
+
+Commandes utiles :
+
+```bash
+npm run build
+npx tsc -b --pretty false
+npx vitest run
+```
+
+## Ce que contient l'atelier
+
+- Éditeur CodeMirror avec coloration C, autocomplétion et points d'arrêt dans la marge.
+- Explorateur de fichiers intégré : dossiers imbriqués, fichiers C, création dans le dossier sélectionné, renommage et suppression, avec les six exemples fournis dans le dossier `Exemples`.
+- Exécution pas à pas avec lecture automatique, vitesse réglable, marche arrière et timeline complète.
+- Vue Structure pour les listes, arbres et tableaux, avec nœuds déplaçables sur une grille magnétique qui refuse les chevauchements. Vue Mémoire en fiches séparées par région, avec adresses, noms de variables, champs lisibles et cibles des pointeurs. Zoom de 50 % à 200 % sur le dessin central, avec retour à 100 %, légende de taille fixe et défilement horizontal du dessin agrandi.
+- Explications françaises à chaque étape et console de sortie.
+- Six exemples pédagogiques, dont l'exemple exact `b->next = a` du brief.
+- Thèmes clair et sombre, raccourcis clavier, persistance locale de l'arborescence, du code de chaque fichier, du thème, du zoom et de la disposition du schéma.
+- Détection des blocs libérés et des fuites, avec avertissements visibles dans l'inspecteur.
+
+## Sous-ensemble de C pris en charge
+
+Le moteur est un interpréteur pédagogique, pas un compilateur C. Il prend en charge :
+
+- types `int`, `char`, `float`, `double`, `void`, `struct`, `typedef`, pointeurs et tableaux ;
+- déclarations, affectations, initialisations entre accolades et opérateurs courants ;
+- `if`, `else`, `while`, `for`, `break`, `continue`, `return` et fonctions définies dans le fichier ;
+- `&`, `*`, `.`, `->`, indexation, `sizeof`, `NULL`, `malloc` et `free` ;
+- `printf` avec `%d`, `%c`, `%f`, `%s` et `%p`.
+
+Une syntaxe non prise en charge produit un message en français sur la ligne concernée. Le programme ne continue pas avec un résultat silencieusement faux.
+
+## Raccourcis
+
+| Raccourci | Action |
+| --- | --- |
+| `Mod+Entrée` | Exécuter ou mettre en pause |
+| `F10` | Étape suivante |
+| `F9` | Étape précédente |
+| `F8` | Réinitialiser |
+| `Flèches` sur un nœud du schéma | Déplacer d'un point de la grille |
+| `Maj + flèches` sur un nœud | Déplacer de quatre points |
+| `Flèches` dans l'explorateur | Parcourir l'arborescence |
+| `Entrée` sur une ligne de l'explorateur | Ouvrir le fichier ou replier le dossier |
+| `Tab` dans l'éditeur | Indenter |
+
+## Organisation
+
+- `src/engine/` : lexeur, parseur, interpréteur à instantanés immuables, dérivation de la scène SVG et modèle d'arborescence `workspace.ts`.
+- `src/components/` : éditeur, explorateur de fichiers, fenêtres, vues SVG, carte mémoire, contrôles, inspecteur et console.
+- `src/App.tsx` : orchestration, persistance et raccourcis.
+- `src/styles.css` : système visuel Atelier clair, thèmes clair et sombre, adaptations responsives et mouvement réduit.
+- `PRODUCT.md`, `DESIGN.md` et `.impeccable/design.json` : vérité produit et système de design.
+- `REVIEW.md` : revue finale et preuves de vérification.
+- `.qa/` : captures de contrôle bureau et mobile.
+
+## Limites connues
+
+- Le moteur ne couvre pas le préprocesseur, les bibliothèques système, l'arithmétique de pointeurs générale ni les entrées utilisateur.
+- Les programmes doivent rester de petite taille, adaptés à l'apprentissage. Une boucle trop longue est arrêtée avec une explication.
+- Le bundle JavaScript unique dépasse 500 kB, principalement à cause de CodeMirror et de l'interpréteur. Cela n'empêche pas l'usage local hors ligne.

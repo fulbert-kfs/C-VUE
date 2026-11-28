@@ -1,0 +1,732 @@
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { CodeEditor } from './components/CodeEditor';
+import { ConsoleOutput } from './components/ConsoleOutput';
+import { Controls } from './components/Controls';
+import { Dialog } from './components/Dialog';
+import { FileExplorer } from './components/FileExplorer';
+import { Inspector } from './components/Inspector';
+import { MacWindow } from './components/MacWindow';
+import { MemoryMap } from './components/MemoryMap';
+import { MenuBar, type MenuAction } from './components/MenuBar';
+import { StructureView } from './components/StructureView';
+import { EXAMPLES } from './engine/examples';
+import { CScopeError } from './engine/lexer';
+import { runProgram, type RunResult, type StepSnapshot } from './engine/interpreter';
+import { applyNodePositions, type NodePositions, type Point } from './engine/layoutGrid';
+import { buildVisualScene } from './engine/visual';
+import { clampZoom, DEFAULT_ZOOM, formatZoom, stepZoom, ZOOM_STEPS, type Zoom } from './engine/zoom';
+import {
+  addEntry,
+  defaultWorkspace,
+  findEntry,
+  findParentId,
+  listFiles,
+  makeId,
+  mapEntry,
+  readWorkspace,
+  removeEntry,
+  uniqueName,
+  type WorkspaceFile,
+  type WorkspaceState,
+} from './engine/workspace';
+
+type Theme = 'light' | 'dark';
+type VisualMode = 'structure' | 'memory';
+type WindowId = 'editor' | 'visual' | 'console' | 'inspector';
+type PositionSets = Record<string, NodePositions>;
+
+const EMPTY_POSITIONS: NodePositions = {};
+
+const STARTER_CODE = `int main() {
+  int x = 12;
+  int* p = &x;
+
+  printf("x = %d\\n", *p);
+  return 0;
+}
+`;
+
+function startStep(): StepSnapshot {
+  return {
+    index: 0,
+    line: null,
+    explanation: 'Programme chargé. Appuyez sur « Exécuter » ou sur « Suivant ».',
+    kind: 'start',
+    cells: [],
+    frames: [],
+    activeFrameId: null,
+    variables: [],
+    output: [],
+    warnings: [],
+    changedCellIds: [],
+  };
+}
+
+function safeRun(source: string): RunResult {
+  try {
+    return runProgram(source);
+  } catch (error) {
+    if (error instanceof CScopeError) {
+      const prefix = error.phase === 'lexe' ? 'Erreur de lecture' : 'Erreur d’analyse';
+      const message = `${prefix} : ${error.message}`;
+      const errorStep: StepSnapshot = {
+        ...startStep(),
+        index: 1,
+        line: error.line,
+        explanation: message,
+        kind: 'error',
+        warnings: [message],
+      };
+      return {
+        steps: [startStep(), errorStep],
+        error: { line: error.line, message },
+      };
+    }
+    throw error;
+  }
+}
+
+function readStored(key: string, fallback: string): string {
+  try {
+    return localStorage.getItem(key) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function store(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Storage can be unavailable in private browsing. The app still works in memory.
+  }
+}
+
+function programKey(code: string, exampleId: string): string {
+  let hash = 2166136261;
+  for (let index = 0; index < code.length; index += 1) {
+    hash ^= code.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${exampleId}:${(hash >>> 0).toString(36)}`;
+}
+
+function readPositionSets(): PositionSets {
+  try {
+    const raw = localStorage.getItem('cscope.positions');
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+
+    const sets: PositionSets = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+      const positions: NodePositions = {};
+      for (const [id, candidate] of Object.entries(value)) {
+        if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) continue;
+        const point = candidate as Partial<Point>;
+        if (
+          typeof point.x === 'number' && Number.isFinite(point.x) &&
+          typeof point.y === 'number' && Number.isFinite(point.y)
+        ) {
+          positions[id] = { x: point.x, y: point.y };
+        }
+      }
+      if (Object.keys(positions).length > 0) sets[key] = positions;
+    }
+    return sets;
+  } catch {
+    return {};
+  }
+}
+
+function loadWorkspace(): WorkspaceState {
+  const examples = EXAMPLES.map((example) => ({ id: example.id, label: example.title, code: example.code }));
+  const stored = readStored('cscope.workspace', '');
+  if (stored) {
+    try {
+      return readWorkspace(JSON.parse(stored) as unknown, examples);
+    } catch {
+      // A damaged tree falls back to the examples below.
+    }
+  }
+  const legacyCode = readStored('cscope.code', '');
+  const legacyExample = readStored('cscope.example', '');
+  if (legacyCode || legacyExample) {
+    const example = EXAMPLES.find((item) => item.id === legacyExample);
+    const file: WorkspaceFile = {
+      id: makeId(),
+      kind: 'file',
+      name: example ? `${example.title}.c` : 'programme.c',
+      code: legacyCode || example?.code || STARTER_CODE,
+      ...(example ? { exampleId: example.id } : {}),
+    };
+    return { entries: [...defaultWorkspace(examples).entries, file], activeId: file.id };
+  }
+  return defaultWorkspace(examples);
+}
+
+export default function App() {
+  const [workspace, setWorkspace] = useState<WorkspaceState>(loadWorkspace);
+  const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
+  const [theme, setTheme] = useState<Theme>(() => readStored('cscope.theme', 'light') === 'dark' ? 'dark' : 'light');
+  const [stepIndex, setStepIndex] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const [visualMode, setVisualMode] = useState<VisualMode>('structure');
+  const [zoom, setZoom] = useState<Zoom>(() => clampZoom(Number(readStored('cscope.zoom', String(DEFAULT_ZOOM)))));
+  const [breakpoints, setBreakpoints] = useState<Set<number>>(() => new Set());
+  const [cursorLine, setCursorLine] = useState(1);
+  const [dialog, setDialog] = useState<'examples' | 'help' | null>(null);
+  const [toast, setToast] = useState('');
+  const [collapsed, setCollapsed] = useState<Set<WindowId>>(() => new Set());
+  const [positionSets, setPositionSets] = useState<PositionSets>(readPositionSets);
+
+  const activeFile = useMemo<WorkspaceFile | null>(() => {
+    const active = workspace.activeId ? findEntry(workspace.entries, workspace.activeId) : null;
+    if (active?.kind === 'file') return active;
+    return listFiles(workspace.entries)[0] ?? null;
+  }, [workspace]);
+  const code = activeFile?.code ?? '';
+  const exampleId = activeFile?.exampleId ?? 'custom';
+
+  const result = useMemo(() => safeRun(code), [code]);
+  const steps = result.steps;
+  const safeIndex = Math.min(stepIndex, steps.length - 1);
+  const step = steps[safeIndex];
+  const layoutKey = useMemo(() => programKey(code, exampleId), [code, exampleId]);
+  const nodePositions = positionSets[layoutKey] ?? EMPTY_POSITIONS;
+  const baseScene = useMemo(() => buildVisualScene(step), [step]);
+  const scene = useMemo(() => applyNodePositions(baseScene, nodePositions), [baseScene, nodePositions]);
+  const errorLine = result.error?.line ?? null;
+
+  useEffect(() => {
+    store('cscope.workspace', JSON.stringify(workspace));
+  }, [workspace]);
+
+  useEffect(() => {
+    if (selectedEntryId && !findEntry(workspace.entries, selectedEntryId)) {
+      setSelectedEntryId(null);
+    }
+  }, [workspace.entries, selectedEntryId]);
+
+  useEffect(() => {
+    setStepIndex(0);
+    setPlaying(false);
+  }, [activeFile?.id, code]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    store('cscope.theme', theme);
+  }, [theme]);
+
+  useEffect(() => {
+    store('cscope.zoom', String(zoom));
+  }, [zoom]);
+
+  useEffect(() => {
+    if (!playing) return;
+    if (safeIndex >= steps.length - 1) {
+      setPlaying(false);
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      const next = safeIndex + 1;
+      setStepIndex(next);
+      if (next >= steps.length - 1 || breakpoints.has(steps[next].line ?? -1)) setPlaying(false);
+    }, 700 / speed);
+    return () => window.clearTimeout(timeout);
+  }, [playing, safeIndex, steps, speed, breakpoints]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timeout = window.setTimeout(() => setToast(''), 2600);
+    return () => window.clearTimeout(timeout);
+  }, [toast]);
+
+  const togglePlay = useCallback(() => {
+    if (playing) {
+      setPlaying(false);
+      return;
+    }
+    if (safeIndex >= steps.length - 1) setStepIndex(0);
+    setPlaying(true);
+  }, [playing, safeIndex, steps.length]);
+
+  const stepForward = useCallback(() => {
+    setPlaying(false);
+    setStepIndex((current) => Math.min(current + 1, steps.length - 1));
+  }, [steps.length]);
+
+  const stepBack = useCallback(() => {
+    setPlaying(false);
+    setStepIndex((current) => Math.max(current - 1, 0));
+  }, []);
+
+  const reset = useCallback(() => {
+    setPlaying(false);
+    setStepIndex(0);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest('.cm-editor')) return;
+      if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+        event.preventDefault();
+        togglePlay();
+      } else if (event.key === 'F10') {
+        event.preventDefault();
+        stepForward();
+      } else if (event.key === 'F9') {
+        event.preventDefault();
+        stepBack();
+      } else if (event.key === 'F8') {
+        event.preventDefault();
+        reset();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [togglePlay, stepForward, stepBack, reset]);
+
+  const toggleBreakpoint = useCallback((line: number) => {
+    setBreakpoints((current) => {
+      const next = new Set(current);
+      if (next.has(line)) next.delete(line);
+      else next.add(line);
+      return next;
+    });
+  }, []);
+
+  const updateCode = useCallback((next: string) => {
+    const id = activeFile?.id;
+    if (!id) return;
+    setWorkspace((current) => ({
+      ...current,
+      entries: mapEntry(current.entries, id, (entry) =>
+        entry.kind === 'file' ? { ...entry, code: next } : entry),
+    }));
+  }, [activeFile?.id]);
+
+  const openFile = useCallback((id: string) => {
+    const entry = findEntry(workspace.entries, id);
+    if (entry?.kind !== 'file') return;
+    setWorkspace((current) => ({ ...current, activeId: id }));
+    setSelectedEntryId(id);
+    setBreakpoints(new Set());
+  }, [workspace.entries]);
+
+  const createEntry = useCallback((
+    parentId: string | null,
+    kind: 'file' | 'folder',
+    name?: string,
+    options?: { code?: string; exampleId?: string },
+  ) => {
+    const id = makeId();
+    setWorkspace((current) => {
+      const base = name?.trim() || (kind === 'file' ? 'nouveau.c' : 'nouveau-dossier');
+      const finalName = uniqueName(current.entries, parentId, base);
+      const entry = kind === 'file'
+        ? { id, kind: 'file' as const, name: finalName, code: options?.code ?? STARTER_CODE, ...(options?.exampleId ? { exampleId: options.exampleId } : {}) }
+        : { id, kind: 'folder' as const, name: finalName, expanded: true, children: [] };
+      return {
+        entries: addEntry(current.entries, parentId, entry),
+        activeId: kind === 'file' ? id : current.activeId,
+      };
+    });
+    setSelectedEntryId(id);
+    if (kind === 'file') setBreakpoints(new Set());
+  }, []);
+
+  const toggleFolder = useCallback((id: string) => {
+    setWorkspace((current) => ({
+      ...current,
+      entries: mapEntry(current.entries, id, (entry) =>
+        entry.kind === 'folder' ? { ...entry, expanded: !entry.expanded } : entry),
+    }));
+  }, []);
+
+  const renameEntry = useCallback((id: string, name: string) => {
+    setWorkspace((current) => {
+      const trimmed = name.trim();
+      const existing = findEntry(current.entries, id);
+      const finalName = existing?.name === trimmed ? trimmed : uniqueName(current.entries, findParentId(current.entries, id), trimmed);
+      return {
+        ...current,
+        entries: mapEntry(current.entries, id, (entry) => ({ ...entry, name: finalName })),
+      };
+    });
+  }, []);
+
+  const deleteEntry = useCallback((id: string) => {
+    setWorkspace((current) => {
+      const entries = removeEntry(current.entries, id);
+      const files = listFiles(entries);
+      const keepActive = current.activeId !== id && files.some((file) => file.id === current.activeId);
+      return { entries, activeId: keepActive ? current.activeId : files[0]?.id ?? null };
+    });
+    if (selectedEntryId === id) setSelectedEntryId(null);
+    setBreakpoints(new Set());
+  }, [selectedEntryId]);
+
+  const selectExample = useCallback((id: string) => {
+    const example = EXAMPLES.find((item) => item.id === id);
+    if (!example) return;
+    const file = listFiles(workspace.entries).find((item) => item.exampleId === id);
+    if (file) openFile(file.id);
+    else createEntry(null, 'file', `${example.title}.c`, { code: example.code, exampleId: example.id });
+    setDialog(null);
+  }, [workspace.entries, openFile, createEntry]);
+
+  const copyCode = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setToast('Code copié dans le presse-papiers.');
+    } catch {
+      setToast('Copie impossible. Sélectionnez le code dans l’éditeur.');
+    }
+  }, [code]);
+
+  const downloadCode = useCallback(() => {
+    const blob = new Blob([code], { type: 'text/x-c;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = activeFile?.name ?? 'programme.c';
+    anchor.click();
+    URL.revokeObjectURL(url);
+    setToast('Fichier C téléchargé.');
+  }, [code, activeFile?.name]);
+
+  const handleMenuAction = useCallback((action: MenuAction) => {
+    switch (action) {
+      case 'new':
+        createEntry(null, 'file', 'programme.c');
+        break;
+      case 'newFile':
+        createEntry(
+          selectedEntryId && findEntry(workspace.entries, selectedEntryId)?.kind === 'folder'
+            ? selectedEntryId
+            : selectedEntryId ? findParentId(workspace.entries, selectedEntryId) : null,
+          'file',
+        );
+        break;
+      case 'newFolder':
+        createEntry(
+          selectedEntryId && findEntry(workspace.entries, selectedEntryId)?.kind === 'folder'
+            ? selectedEntryId
+            : selectedEntryId ? findParentId(workspace.entries, selectedEntryId) : null,
+          'folder',
+        );
+        break;
+      case 'examples':
+        setDialog('examples');
+        break;
+      case 'copy':
+        void copyCode();
+        break;
+      case 'download':
+        downloadCode();
+        break;
+      case 'run':
+        togglePlay();
+        break;
+      case 'step':
+        stepForward();
+        break;
+      case 'stepBack':
+        stepBack();
+        break;
+      case 'reset':
+        reset();
+        break;
+      case 'theme':
+        setTheme((current) => current === 'light' ? 'dark' : 'light');
+        break;
+      case 'help':
+        setDialog('help');
+        break;
+    }
+  }, [copyCode, downloadCode, togglePlay, stepForward, stepBack, reset, createEntry, selectedEntryId, workspace.entries]);
+
+  const toggleWindow = useCallback((id: WindowId) => {
+    setCollapsed((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const handleNodeMove = useCallback((nodeId: string, position: Point) => {
+    setPositionSets((current) => {
+      const next = {
+        ...current,
+        [layoutKey]: { ...(current[layoutKey] ?? {}), [nodeId]: position },
+      };
+      store('cscope.positions', JSON.stringify(next));
+      return next;
+    });
+  }, [layoutKey]);
+
+  const resetLayout = useCallback(() => {
+    setPositionSets((current) => {
+      const next = { ...current };
+      delete next[layoutKey];
+      store('cscope.positions', JSON.stringify(next));
+      return next;
+    });
+    setToast('Disposition du schéma réinitialisée.');
+  }, [layoutKey]);
+
+  return (
+    <div className="app-shell">
+      <MenuBar theme={theme} onAction={handleMenuAction} running={playing} />
+
+      <main className="desktop">
+        <div className="workspace">
+          <MacWindow
+            title={`Éditeur · ${activeFile?.name ?? 'programme.c'}`}
+            className="editor-window"
+            active
+            collapsed={collapsed.has('editor')}
+            onToggleCollapse={() => toggleWindow('editor')}
+            toolbar={
+              <div className="editor-toolbar">
+                <label htmlFor="example-select">Exemple</label>
+                <select
+                  id="example-select"
+                  value={exampleId}
+                  onChange={(event) => selectExample(event.target.value)}
+                >
+                  {exampleId === 'custom' ? <option value="custom">Programme libre</option> : null}
+                  {EXAMPLES.map((example) => (
+                    <option key={example.id} value={example.id}>{example.title}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="pixel-button breakpoint-button"
+                  onClick={() => toggleBreakpoint(cursorLine)}
+                  aria-pressed={breakpoints.has(cursorLine)}
+                  title="Point d’arrêt sur la ligne du curseur"
+                >
+                  Point d’arrêt · ligne {cursorLine}
+                </button>
+                <span className="toolbar-hint">Cliquez dans la marge pour poser un point</span>
+              </div>
+            }
+          >
+            <div className="editor-layout">
+              <FileExplorer
+                entries={workspace.entries}
+                activeId={activeFile?.id ?? null}
+                selectedId={selectedEntryId}
+                onSelect={setSelectedEntryId}
+                onOpen={openFile}
+                onCreate={createEntry}
+                onToggle={toggleFolder}
+                onRename={renameEntry}
+                onDelete={deleteEntry}
+              />
+              <div className="editor-main">
+                <CodeEditor
+                  code={code}
+                  onChange={updateCode}
+                  activeLine={step.line}
+                  errorLine={errorLine}
+                  breakpoints={breakpoints}
+                  onToggleBreakpoint={toggleBreakpoint}
+                  onCursorLineChange={setCursorLine}
+                  onRun={togglePlay}
+                  onStep={stepForward}
+                  onStepBack={stepBack}
+                  onReset={reset}
+                />
+                <div className="editor-status">
+                  <span>{code.split('\n').length} lignes</span>
+                  <span>{breakpoints.size} point(s) d’arrêt</span>
+                  <span>⌘↵ exécuter · F9 arrière · F10 avant</span>
+                </div>
+              </div>
+            </div>
+          </MacWindow>
+
+          <MacWindow
+            title="Visualisation · mémoire"
+            className="visual-window"
+            active
+            collapsed={collapsed.has('visual')}
+            onToggleCollapse={() => toggleWindow('visual')}
+            toolbar={
+              <div className="visual-toolbar">
+                <div className="view-switch" role="group" aria-label="Mode de visualisation">
+                  <button type="button" aria-pressed={visualMode === 'structure'} onClick={() => setVisualMode('structure')}>Structure</button>
+                  <button type="button" aria-pressed={visualMode === 'memory'} onClick={() => setVisualMode('memory')}>Mémoire</button>
+                </div>
+                <span className="scene-summary">{scene.summary}</span>
+                <div className="zoom-control" role="group" aria-label="Zoom de la visualisation">
+                  <span className="zoom-label">Zoom</span>
+                  <button
+                    type="button"
+                    className="zoom-button"
+                    onClick={() => setZoom((current) => stepZoom(current, -1))}
+                    disabled={zoom === ZOOM_STEPS[0]}
+                    aria-label="Zoom arrière"
+                  >
+                    -
+                  </button>
+                  <span className="zoom-value" aria-live="polite">{formatZoom(zoom)}</span>
+                  <button
+                    type="button"
+                    className="zoom-button"
+                    onClick={() => setZoom((current) => stepZoom(current, 1))}
+                    disabled={zoom === ZOOM_STEPS[ZOOM_STEPS.length - 1]}
+                    aria-label="Zoom avant"
+                  >
+                    +
+                  </button>
+                  <button
+                    type="button"
+                    className="zoom-reset"
+                    onClick={() => setZoom(DEFAULT_ZOOM)}
+                    disabled={zoom === DEFAULT_ZOOM}
+                    aria-label="Réinitialiser le zoom"
+                  >
+                    100 %
+                  </button>
+                </div>
+              </div>
+            }
+          >
+            <Controls
+              index={safeIndex}
+              total={steps.length}
+              playing={playing}
+              speed={speed}
+              onPlayPause={togglePlay}
+              onStep={stepForward}
+              onStepBack={stepBack}
+              onReset={reset}
+              onSeek={(index) => { setPlaying(false); setStepIndex(index); }}
+              onSpeed={setSpeed}
+            />
+            <div
+              className="visual-body"
+              style={{ '--visual-zoom': zoom } as CSSProperties}
+              role={visualMode === 'memory' && zoom > 1 ? 'region' : undefined}
+              tabIndex={visualMode === 'memory' && zoom > 1 ? 0 : undefined}
+              aria-label={visualMode === 'memory' && zoom > 1 ? 'Zone de carte mémoire défilante' : undefined}
+            >
+              {visualMode === 'structure'
+                ? (
+                  <StructureView
+                    scene={scene}
+                    canvas={baseScene}
+                    zoom={zoom}
+                    onNodeMove={handleNodeMove}
+                    onResetLayout={resetLayout}
+                  />
+                )
+                : <MemoryMap step={step} history={steps} />}
+            </div>
+          </MacWindow>
+
+          <MacWindow
+            title="Sortie · console"
+            className="console-window"
+            collapsed={collapsed.has('console')}
+            onToggleCollapse={() => toggleWindow('console')}
+          >
+            <ConsoleOutput output={step.output} />
+          </MacWindow>
+
+          <MacWindow
+            title="Inspecteur · état courant"
+            className="inspector-window"
+            collapsed={collapsed.has('inspector')}
+            onToggleCollapse={() => toggleWindow('inspector')}
+          >
+            <Inspector step={step} />
+          </MacWindow>
+        </div>
+      </main>
+
+      {dialog === 'examples' ? (
+        <Dialog title="Exemples" onClose={() => setDialog(null)}>
+          <div className="example-list">
+            <p className="dialog-intro">Choisissez un programme pour voir la mémoire se construire.</p>
+            {EXAMPLES.map((example) => (
+              <button
+                type="button"
+                className="example-option"
+                key={example.id}
+                onClick={() => selectExample(example.id)}
+                aria-current={example.id === exampleId ? 'true' : undefined}
+              >
+                <strong>{example.title}</strong>
+                <span>{example.description}</span>
+              </button>
+            ))}
+          </div>
+        </Dialog>
+      ) : null}
+
+      {dialog === 'help' ? (
+        <Dialog title="Aide" onClose={() => setDialog(null)}>
+          <div className="help-content">
+            <h3>Raccourcis</h3>
+            <dl>
+              <dt>⌘ / Ctrl + ↵</dt><dd>Exécuter ou mettre en pause</dd>
+              <dt>F10</dt><dd>Pas suivant</dd>
+              <dt>F9</dt><dd>Pas précédent</dd>
+              <dt>F8</dt><dd>Réinitialiser</dd>
+              <dt>Flèches sur un nœud</dt><dd>Déplacer d’un point de la grille</dd>
+            </dl>
+            <h3>Fichiers et dossiers</h3>
+            <p>
+              L'explorateur à gauche de l'éditeur contient les six exemples. Sélectionnez un dossier,
+              puis utilisez les boutons du haut ou le menu d'une ligne pour créer un fichier ou un
+              dossier imbriqué. Cliquez sur un fichier pour l'ouvrir, et utilisez le menu d'une
+              ligne pour le renommer ou le supprimer. Le code de chaque fichier et l'arborescence sont
+              conservés localement.
+            </p>
+            <h3>Disposition du schéma</h3>
+            <p>
+              Glissez une case du schéma vers un point de la grille pour la déplacer. Les cases
+              s’alignent automatiquement sur la grille et ne se superposent pas. Les positions sont
+              conservées localement pour ce programme.
+            </p>
+            <h3>Zoom de la visualisation</h3>
+            <p>
+              Les boutons <code>-</code> et <code>+</code> de la barre de visualisation ajustent le
+              zoom de 50 % à 200 %. Le bouton <code>100 %</code> revient à la taille d’origine. La
+              valeur est conservée localement. Le zoom s’applique au dessin central ; la légende du
+              schéma garde sa taille. Quand le dessin agrandi dépasse la fenêtre, faites-le défiler
+              horizontalement ou verticalement.
+            </p>
+            <h3>Sous-ensemble C pris en charge</h3>
+            <p>
+              Types int, char, float, double, pointeurs, tableaux et structures. Déclarations,
+              affectations, if, while, for, return, break, continue, malloc(sizeof(Type)), calloc,
+              free, printf et fonctions définies dans le fichier.
+            </p>
+            <p>
+              Le moteur est un interpréteur pédagogique, pas un compilateur C. Une instruction non
+              prise en charge est signalée avec sa ligne, jamais approximée silencieusement.
+            </p>
+            <h3>Legende</h3>
+            <p>
+              Les cases pointillées sont sur le tas, les cases unies sur la pile. Une case
+              modifiée porte un contour renforcé et un point d’exclamation. Un bloc libéré est
+              hachuré et marqué LIBÉRÉ.
+            </p>
+          </div>
+        </Dialog>
+      ) : null}
+
+      {toast ? <div className="toast" role="status">{toast}</div> : null}
+    </div>
+  );
+}

@@ -1,0 +1,118 @@
+import { useEffect, useRef, useState } from 'react';
+import { Copy, DownloadSimple, Question, Sun, Moon } from '@phosphor-icons/react';
+
+export type MenuAction =
+  | 'new'
+  | 'newFile'
+  | 'newFolder'
+  | 'examples'
+  | 'copy'
+  | 'download'
+  | 'run'
+  | 'step'
+  | 'stepBack'
+  | 'reset'
+  | 'theme'
+  | 'help';
+
+interface MenuBarProps {
+  theme: 'light' | 'dark';
+  onAction: (action: MenuAction) => void;
+  running: boolean;
+}
+
+type MenuName = 'Fichier' | 'Exécution' | 'Affichage' | 'Aide';
+
+const MENUS: Record<MenuName, Array<{ label: string; action: MenuAction; icon?: typeof Copy; hint?: string }>> = {
+  Fichier: [
+    { label: 'Nouveau programme', action: 'new', hint: '⌘N' },
+    { label: 'Nouveau fichier', action: 'newFile' },
+    { label: 'Nouveau dossier', action: 'newFolder' },
+    { label: 'Choisir un exemple', action: 'examples' },
+    { label: 'Copier le code', action: 'copy', icon: Copy, hint: '⌘C' },
+    { label: 'Télécharger le .c', action: 'download', icon: DownloadSimple },
+  ],
+  Exécution: [
+    { label: 'Exécuter / Pause', action: 'run', hint: '⌘↵' },
+    { label: 'Pas suivant', action: 'step', hint: 'F10' },
+    { label: 'Pas précédent', action: 'stepBack', hint: 'F9' },
+    { label: 'Réinitialiser', action: 'reset', hint: 'F8' },
+  ],
+  Affichage: [{ label: 'Basculer le thème', action: 'theme', icon: Sun }],
+  Aide: [{ label: 'Raccourcis et limites', action: 'help', icon: Question }],
+};
+
+export function MenuBar({ theme, onAction, running }: MenuBarProps) {
+  const [open, setOpen] = useState<MenuName | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: MouseEvent | KeyboardEvent) => {
+      if (event instanceof KeyboardEvent && event.key === 'Escape') {
+        setOpen(null);
+        return;
+      }
+      if (event instanceof MouseEvent && !ref.current?.contains(event.target as Node)) setOpen(null);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, [open]);
+
+  return (
+    <div className="menu-bar" ref={ref}>
+      <div className="menu-brand">
+        <span className="menu-brand-mark" aria-hidden="true" />
+        C SCOPE
+      </div>
+      <nav className="menu-list" aria-label="Menu principal">
+        {(Object.keys(MENUS) as MenuName[]).map((name) => (
+          <div className="menu-item" key={name}>
+            <button
+              type="button"
+              className={`menu-trigger ${open === name ? 'is-open' : ''}`}
+              aria-expanded={open === name}
+              onClick={() => setOpen(open === name ? null : name)}
+              onMouseEnter={() => open && setOpen(name)}
+            >
+              {name}
+            </button>
+            {open === name ? (
+              <div className="menu-dropdown" role="menu">
+                {MENUS[name].map((item) => {
+                  const Icon = item.icon;
+                  const label = item.action === 'theme' ? (theme === 'light' ? 'Passer en sombre' : 'Passer en clair') : item.label;
+                  const ItemIcon = item.action === 'theme' ? (theme === 'light' ? Moon : Sun) : Icon;
+                  return (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="menu-option"
+                      key={item.action}
+                      onClick={() => {
+                        setOpen(null);
+                        onAction(item.action);
+                      }}
+                    >
+                      {ItemIcon ? <ItemIcon size={13} weight="bold" aria-hidden="true" /> : <span className="menu-option-dot" aria-hidden="true" />}
+                      <span>{label}</span>
+                      {item.hint ? <span className="menu-hint">{item.hint}</span> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+        ))}
+      </nav>
+      <div className="menu-status" aria-live="polite">
+        <span className={`menu-status-light ${running ? 'is-running' : ''}`} aria-hidden="true" />
+        {running ? 'EXÉCUTION' : 'ARRÊT'}
+      </div>
+    </div>
+  );
+}
