@@ -20,6 +20,14 @@ npx tsc -b --pretty false
 npx vitest run
 ```
 
+## Déploiement sur Netlify
+
+Le fichier `netlify.toml` contient la configuration de production : `npm run build` comme commande de build, `dist` comme dossier publié et Node 22. Il suffit de connecter le dépôt GitHub à Netlify ; l'import détecte automatiquement Vite. Pour un déploiement manuel :
+
+```bash
+npx netlify-cli deploy --prod
+```
+
 ## Ce que contient l'atelier
 
 - Éditeur CodeMirror plein écran avec coloration C, autocomplétion et points d'arrêt posés directement dans la marge du code, comme dans VSCode.
