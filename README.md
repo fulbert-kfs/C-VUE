@@ -20,13 +20,11 @@ npx tsc -b --pretty false
 npx vitest run
 ```
 
-## Déploiement sur Netlify
+## Déploiement sur GitHub Pages
 
-Le fichier `netlify.toml` contient la configuration de production : `npm run build` comme commande de build, `dist` comme dossier publié et Node 22. Il suffit de connecter le dépôt GitHub à Netlify ; l'import détecte automatiquement Vite. Pour un déploiement manuel :
+Le workflow `.github/workflows/deploy.yml` construit le site avec `npm run build` et le publie sur GitHub Pages à chaque push sur `main`. La source Pages doit être réglée sur « GitHub Actions » dans les paramètres du dépôt (`Settings` → `Pages` → `Build and deployment`).
 
-```bash
-npx netlify-cli deploy --prod
-```
+Le site est servi à l'adresse <https://fulbert-kfs.github.io/C-VUE/>. Le chemin de base `/C-VUE/` est configuré par l'option `base` dans `vite.config.ts`.
 
 ## Ce que contient l'atelier
 

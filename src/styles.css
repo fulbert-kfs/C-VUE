@@ -2113,8 +2113,3 @@ a:focus-visible,
     scroll-behavior: auto !important;
   }
 }
-
-/* Netlify injecte son badge dans une iframe ajoutée au body après le chargement. */
-#nl-badge-frame {
-  display: none !important;
-}
