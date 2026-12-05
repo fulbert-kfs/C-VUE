@@ -79,7 +79,7 @@ export function MenuBar({ theme, onAction, running, panelsOpen, explorerVisible,
   return (
     <div className="menu-bar" ref={ref}>
       <div className="menu-brand">
-        <img className="menu-brand-logo" src="/c-vue-logo.svg" alt="" aria-hidden="true" />
+        <img className="menu-brand-logo" src={`${import.meta.env.BASE_URL}c-vue-logo.svg`} alt="" aria-hidden="true" />
         C-VUE
       </div>
       <nav className="menu-list" aria-label="Menu principal">

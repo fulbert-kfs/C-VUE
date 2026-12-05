@@ -2,6 +2,8 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig({
+  // Le site est servi depuis https://<user>.github.io/C-VUE/
+  base: '/C-VUE/',
   plugins: [react()],
   server: {
     port: 5173,
