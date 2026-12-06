@@ -58,6 +58,16 @@ const MENUS: Record<MenuName, Array<{ label: string; action: MenuAction; icon?: 
 export function MenuBar({ theme, onAction, running, panelsOpen, explorerVisible, visualOpen }: MenuBarProps) {
   const [open, setOpen] = useState<MenuName | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const triggerRefs = useRef<Partial<Record<MenuName, HTMLButtonElement | null>>>({});
+
+  const focusItem = (name: MenuName, position: 'first' | 'last') => {
+    setOpen(name);
+    requestAnimationFrame(() => {
+      const menu = document.getElementById(`menu-${name}`);
+      const items = menu ? [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')] : [];
+      (position === 'first' ? items[0] : items[items.length - 1])?.focus();
+    });
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -89,13 +99,46 @@ export function MenuBar({ theme, onAction, running, panelsOpen, explorerVisible,
               type="button"
               className={`menu-trigger ${open === name ? 'is-open' : ''}`}
               aria-expanded={open === name}
+              aria-haspopup="menu"
+              aria-controls={open === name ? `menu-${name}` : undefined}
+              ref={(element) => { triggerRefs.current[name] = element; }}
               onClick={() => setOpen(open === name ? null : name)}
               onMouseEnter={() => open && setOpen(name)}
+              onKeyDown={(event) => {
+                if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+                event.preventDefault();
+                focusItem(name, event.key === 'ArrowDown' ? 'first' : 'last');
+              }}
             >
               {name}
             </button>
             {open === name ? (
-              <div className="menu-dropdown" role="menu">
+              <div
+                className="menu-dropdown"
+                id={`menu-${name}`}
+                role="menu"
+                onKeyDown={(event) => {
+                  const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+                  const index = items.indexOf(document.activeElement as HTMLElement);
+                  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                    event.preventDefault();
+                    const next = event.key === 'ArrowDown'
+                      ? items[(index + 1) % items.length]
+                      : items[(index - 1 + items.length) % items.length];
+                    next?.focus();
+                  } else if (event.key === 'Home' || event.key === 'End') {
+                    event.preventDefault();
+                    (event.key === 'Home' ? items[0] : items[items.length - 1])?.focus();
+                  } else if (event.key === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setOpen(null);
+                    triggerRefs.current[name]?.focus();
+                  } else if (event.key === 'Tab') {
+                    setOpen(null);
+                  }
+                }}
+              >
                 {MENUS[name].map((item) => {
                   const Icon = item.icon;
                   const label = item.action === 'theme'

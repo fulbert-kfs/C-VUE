@@ -89,6 +89,11 @@ body,
   min-height: 100%;
 }
 
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 body {
   margin: 0;
   background: var(--canvas);
@@ -1987,7 +1992,7 @@ a:focus-visible,
 
 @media (max-width: 640px) {
   body {
-    font-size: 13px;
+    font-size: 14px;
   }
 
   .menu-bar {
@@ -2111,5 +2116,100 @@ a:focus-visible,
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* Press feedback: instant on pointer-down, no transition to wait for. */
+.menu-trigger:active,
+.menu-view-button:active,
+.menu-option:active,
+.explorer-icon-button:active,
+.explorer-toggle:active,
+.explorer-action:active,
+.legend-action:active {
+  scale: 0.96;
+}
+
+.explorer-row:active {
+  background: var(--accent-soft);
+}
+
+/* Touch screens need real hit areas, not 20px icons. */
+@media (pointer: coarse) {
+  .menu-trigger {
+    min-height: 44px;
+    padding-inline: 14px;
+  }
+
+  .menu-view-button,
+  .pixel-button,
+  .legend-action {
+    min-height: 44px;
+    padding-inline: 14px;
+  }
+
+  .menu-option,
+  select {
+    min-height: 44px;
+  }
+
+  .explorer-row {
+    min-height: 40px;
+  }
+
+  .explorer-action {
+    opacity: 1;
+  }
+
+  .timeline input[type='range'] {
+    min-height: 44px;
+  }
+}
+
+/* The explorer is full width on phones, so its controls can grow there. */
+@media (pointer: coarse) and (max-width: 640px) {
+  .explorer-icon-button {
+    width: 38px;
+    height: 38px;
+  }
+
+  .explorer-toggle {
+    flex-basis: 30px;
+    width: 30px;
+    height: 36px;
+  }
+
+  .explorer-action {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+/* Higher contrast keeps dense UI legible for people who ask for it. */
+@media (prefers-contrast: more) {
+  :root {
+    --border: #8a97a8;
+    --border-strong: #5d6b82;
+    --ink-muted: #35415a;
+  }
+
+  :root[data-theme='dark'] {
+    --border: #4b5f7d;
+    --border-strong: #6b7f9e;
+    --ink-muted: #c4cfdf;
+  }
+
+  .menu-view-button,
+  .pixel-button,
+  .legend-action {
+    border-width: 2px;
+  }
+
+  button:focus-visible,
+  select:focus-visible,
+  input:focus-visible,
+  a:focus-visible,
+  [tabindex]:focus-visible {
+    outline-width: 3px;
   }
 }

@@ -1,5 +1,8 @@
 # C-VUE
 
+[![Deploy to GitHub Pages](https://github.com/fulbert-kfs/C-VUE/actions/workflows/deploy.yml/badge.svg)](https://github.com/fulbert-kfs/C-VUE/actions/workflows/deploy.yml)
+[![Site en ligne](https://img.shields.io/badge/site-en%20ligne-2563eb)](https://fulbert-kfs.github.io/C-VUE/)
+
 C-VUE est un atelier local pour apprendre le C en voyant la mémoire changer pendant l'exécution. Le code et le schéma sont synchronisés à chaque étape : variables, pile, tas, pointeurs, tableaux, listes et arbres.
 
 ## Démarrage
@@ -25,6 +28,8 @@ npx vitest run
 Le workflow `.github/workflows/deploy.yml` construit le site avec `npm run build` et le publie sur GitHub Pages à chaque push sur `main`. La source Pages doit être réglée sur « GitHub Actions » dans les paramètres du dépôt (`Settings` → `Pages` → `Build and deployment`).
 
 Le site est servi à l'adresse <https://fulbert-kfs.github.io/C-VUE/>. Le chemin de base `/C-VUE/` est configuré par l'option `base` dans `vite.config.ts`.
+
+Pour utiliser un domaine personnalisé plus tard : ajoute un fichier `public/CNAME` contenant le domaine, remplace `base: '/C-VUE/'` par `base: '/'` dans `vite.config.ts`, puis déclare le domaine dans `Settings` → `Pages` → `Custom domain`. Pense aussi à mettre à jour l'URL canonique et les balises `og:url` / `og:image` dans `index.html`.
 
 ## Ce que contient l'atelier
 
