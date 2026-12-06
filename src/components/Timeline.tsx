@@ -37,7 +37,7 @@ export function Timeline({ steps, currentIndex, onSeek }: TimelineProps) {
   }, [steps, filter]);
 
   return (
-    <div className="timeline">
+    <div className="timeline-panel">
       <div className="timeline-filters" role="group" aria-label="Filtrer le parcours">
         {FILTERS.map((item) => (
           <button
