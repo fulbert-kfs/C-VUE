@@ -190,7 +190,7 @@ export default function App() {
   const [cursorLine, setCursorLine] = useState(1);
   const [dialog, setDialog] = useState<'examples' | 'help' | null>(null);
   const [toast, setToast] = useState('');
-  const [panelsOpen, setPanelsOpen] = useState(false);
+  const [panelsOpen, setPanelsOpen] = useState(() => readStored('panels-open', 'true') !== 'false');
   const [explorerVisible, setExplorerVisible] = useState(() => readStored('explorer-visible', 'true') !== 'false');
   const [visualOpen, setVisualOpen] = useState(false);
   const [visualWidth, setVisualWidth] = useState(readVisualWidth);
@@ -342,6 +342,10 @@ export default function App() {
   useEffect(() => {
     store('explorer-visible', String(explorerVisible));
   }, [explorerVisible]);
+
+  useEffect(() => {
+    store('panels-open', String(panelsOpen));
+  }, [panelsOpen]);
 
   useEffect(() => {
     if (!explorerToggled.current) {
@@ -732,23 +736,6 @@ export default function App() {
           inert={visualOpen}
           aria-hidden={visualOpen || undefined}
         >
-          {panelsOpen ? (
-            <MacWindow
-              title="Inspecteur · état courant"
-              className="inspector-window side-panel panel-left"
-              closeLabel="Masquer les panneaux"
-              onToggleCollapse={() => setPanelsOpen(false)}
-            >
-              <Inspector
-                step={step}
-                steps={steps}
-                currentIndex={safeIndex}
-                onSeek={(index) => { setPlaying(false); setStepIndex(index); }}
-                analyzing={analyzing}
-              />
-            </MacWindow>
-          ) : null}
-
           <MacWindow
             title={`Éditeur · ${activeFile?.name ?? 'programme.c'}`}
             className="editor-window"
@@ -826,14 +813,30 @@ export default function App() {
           </MacWindow>
 
           {panelsOpen ? (
-            <MacWindow
-              title="Sortie · console"
-              className="console-window side-panel panel-right"
-              closeLabel="Masquer les panneaux"
-              onToggleCollapse={() => setPanelsOpen(false)}
-            >
-              <ConsoleOutput output={step.output} input={programInput} onInputChange={setProgramInput} />
-            </MacWindow>
+            <div className="side-panels">
+              <MacWindow
+                title="Inspecteur · état courant"
+                className="inspector-window side-panel"
+                closeLabel="Masquer les panneaux"
+                onToggleCollapse={() => setPanelsOpen(false)}
+              >
+                <Inspector
+                  step={step}
+                  steps={steps}
+                  currentIndex={safeIndex}
+                  onSeek={(index) => { setPlaying(false); setStepIndex(index); }}
+                  analyzing={analyzing}
+                />
+              </MacWindow>
+              <MacWindow
+                title="Sortie · console"
+                className="console-window side-panel"
+                closeLabel="Masquer les panneaux"
+                onToggleCollapse={() => setPanelsOpen(false)}
+              >
+                <ConsoleOutput output={step.output} input={programInput} onInputChange={setProgramInput} />
+              </MacWindow>
+            </div>
           ) : null}
         </div>
 
