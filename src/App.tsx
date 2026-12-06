@@ -46,11 +46,13 @@ type PositionSets = Record<string, NodePositions>;
 
 const EMPTY_POSITIONS: NodePositions = {};
 
-const STARTER_CODE = `int main() {
-  int x = 12;
-  int* p = &x;
+const STARTER_CODE = `#include <stdio.h>
+#include <stdlib.h>
 
-  printf("x = %d\\n", *p);
+int main() {
+  
+  printf("Hello world !");
+  
   return 0;
 }
 `;
