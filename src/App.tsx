@@ -201,6 +201,7 @@ export default function App() {
   const explorerToggled = useRef(false);
   const visualResizeRef = useRef<{ startX: number; startWidth: number; limit: number } | null>(null);
   const wasVisualOpen = useRef(false);
+  const resumeOnInput = useRef(false);
   const visualWidthMax = visualWidthLimit(viewportWidth);
   const effectiveVisualWidth = Math.min(visualWidth, visualWidthMax);
 
@@ -381,16 +382,29 @@ export default function App() {
     const timeout = window.setTimeout(() => {
       const next = safeIndex + 1;
       setStepIndex(next);
-      if (
-        next >= steps.length - 1 ||
-        steps[next].needsInput ||
-        breakpoints.has(steps[next].line ?? -1)
-      ) {
+      if (steps[next].needsInput) {
+        resumeOnInput.current = true;
+        setPlaying(false);
+      } else if (next >= steps.length - 1 || breakpoints.has(steps[next].line ?? -1)) {
         setPlaying(false);
       }
     }, 700 / speed);
     return () => window.clearTimeout(timeout);
   }, [playing, safeIndex, steps, speed, breakpoints]);
+
+  // Une fois la valeur saisie, l’exécution repart toute seule après une courte pause.
+  useEffect(() => {
+    if (needsInput) {
+      resumeOnInput.current = true;
+      return;
+    }
+    if (!resumeOnInput.current) return;
+    const timeout = window.setTimeout(() => {
+      resumeOnInput.current = false;
+      if (safeIndex < steps.length - 1) setPlaying(true);
+    }, 700);
+    return () => window.clearTimeout(timeout);
+  }, [needsInput, safeIndex, steps.length]);
 
   useEffect(() => {
     if (!toast) return;

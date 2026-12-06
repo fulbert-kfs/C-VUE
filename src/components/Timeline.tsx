@@ -13,10 +13,15 @@ export const STEP_KIND_LABELS: Record<StepKind, string> = {
   error: 'erreur',
 };
 
+export function stepKindLabel(step: StepSnapshot): string {
+  if (step.operation === 'read') return 'appel / lecture';
+  return STEP_KIND_LABELS[step.kind];
+}
+
 const FILTERS: { id: string; label: string; kinds: StepKind[] }[] = [
   { id: 'all', label: 'Tout', kinds: [] },
   { id: 'memory', label: 'Mémoire', kinds: ['decl', 'alloc', 'free', 'assign'] },
-  { id: 'output', label: 'Sorties', kinds: ['call'] },
+  { id: 'output', label: 'Appels', kinds: ['call'] },
   { id: 'control', label: 'Contrôle', kinds: ['branch', 'return'] },
   { id: 'errors', label: 'Erreurs', kinds: ['error'] },
 ];
@@ -66,7 +71,7 @@ export function Timeline({ steps, currentIndex, onSeek }: TimelineProps) {
               aria-current={step.index === currentIndex ? 'step' : undefined}
             >
               <span className="timeline-index">{step.index}</span>
-              <span className="timeline-kind">{STEP_KIND_LABELS[step.kind]}</span>
+              <span className="timeline-kind">{stepKindLabel(step)}</span>
               {step.line !== null ? <span className="timeline-line">l.{step.line}</span> : null}
               <span className="timeline-text">{step.explanation}</span>
             </button>

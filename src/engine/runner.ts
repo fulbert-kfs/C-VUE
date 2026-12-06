@@ -2,7 +2,7 @@ import { CVueError } from './lexer';
 import { runProgram, type RunResult, type StepSnapshot } from './interpreter';
 
 /** À incrémenter quand la sémantique de l'interpréteur change, pour invalider le cache. */
-export const ENGINE_VERSION = 4;
+export const ENGINE_VERSION = 5;
 
 export function startStep(): StepSnapshot {
   return {

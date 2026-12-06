@@ -21,6 +21,7 @@ export function ConsoleOutput({ output, input, onInputChange, needsInput = false
         {needsInput ? (
           <p className="console-waiting" role="status">
             <span aria-hidden="true">›</span> Le programme attend une valeur pour <code>scanf</code>.
+            L’exécution reprend automatiquement après la saisie.
           </p>
         ) : null}
         <label htmlFor="program-input">{needsInput ? 'Entrée attendue' : 'Entrée simulée'}</label>

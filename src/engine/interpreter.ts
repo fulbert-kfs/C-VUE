@@ -56,6 +56,8 @@ export interface StepSnapshot {
   changedCellIds: string[];
   /** Vrai quand scanf a manqué d’entrée : l’interface doit réclamer une valeur. */
   needsInput?: boolean;
+  /** Sens de l’appel : lecture d’entrée (scanf) ou écriture de sortie. */
+  operation?: 'read' | 'write';
 }
 
 export interface RunResult {
@@ -75,6 +77,7 @@ interface PendingEvent {
   output: string[];
   warnings: string[];
   needsInput?: boolean;
+  operation?: 'read' | 'write';
 }
 
 interface LValue {
@@ -255,12 +258,13 @@ function emit(
   kind: StepKind,
   changedCellIds: string[] = [],
   needsInput = false,
+  operation?: 'read' | 'write',
 ): void {
   ctx.stepCount += 1;
   if (ctx.stepCount > ctx.maxSteps) {
     throw new CVueError('Trop d’étapes exécutées. La boucle est-elle infinie ?', line ?? 1, 'execution');
   }
-  ctx.events.push({ ...snapshot(ctx), line, explanation, kind, changedCellIds, needsInput });
+  ctx.events.push({ ...snapshot(ctx), line, explanation, kind, changedCellIds, needsInput, operation });
 }
 
 function* flush(ctx: Context): Generator<PendingEvent, void> {
@@ -1227,10 +1231,14 @@ function* execStmt(stmt: Stmt, ctx: Context): Generator<PendingEvent, Flow> {
 
       let initValue: RValue | undefined;
       let initStarved = false;
+      let initOperation: 'read' | 'write' | undefined;
       if (stmt.init) {
         const value = evalExpr(stmt.init, ctx);
         initValue = value;
         initStarved = stmt.init.kind === 'call' && stmt.init.name === 'scanf' && ctx.inputStarved;
+        if (stmt.init.kind === 'call' && LIBRARY_FUNCTIONS[stmt.init.name]) {
+          initOperation = stmt.init.name === 'scanf' ? 'read' : 'write';
+        }
         if (value.kind === 'list') {
           value.items.forEach((item, index) => writeSlot(cell, String(index), item));
         } else if (value.kind === 'string' && isCharArray(cell.type)) {
@@ -1253,6 +1261,7 @@ function* execStmt(stmt: Stmt, ctx: Context): Generator<PendingEvent, Flow> {
         cell.type.kind === 'pointer' && stmt.init?.kind === 'call' ? 'alloc' : 'decl',
         [cell.id],
         initStarved,
+        initOperation,
       );
       yield* flush(ctx);
       return { type: 'normal' };
@@ -1265,6 +1274,7 @@ function* execStmt(stmt: Stmt, ctx: Context): Generator<PendingEvent, Flow> {
       const needsInput = expr.kind === 'call' && expr.name === 'scanf' && ctx.inputStarved;
       let explanation: string;
       let kind: StepKind = 'assign';
+      let operation: 'read' | 'write' | undefined;
       if (expr.kind === 'call' && (expr.name === 'malloc' || expr.name === 'calloc')) {
         kind = 'alloc';
         explanation = `Allocation d’un bloc sur le tas (${formatValue(value, ctx.cells)}).`;
@@ -1277,16 +1287,18 @@ function* execStmt(stmt: Stmt, ctx: Context): Generator<PendingEvent, Flow> {
         ctx.output.length > before
       ) {
         kind = 'call';
+        operation = 'write';
         explanation = `Affichage : « ${ctx.output[ctx.output.length - 1].replace(/\n/g, '\\n')} ».`;
       } else if (expr.kind === 'call' && LIBRARY_FUNCTIONS[expr.name]) {
         kind = 'call';
+        operation = expr.name === 'scanf' ? 'read' : 'write';
         explanation = `Appel de ${exprText(expr)} : ${formatValue(value, ctx.cells)}.`;
       } else if (expr.kind === 'assign') {
         explanation = describeAssignment(expr, ctx, value);
       } else {
         explanation = `Évaluation de ${exprText(expr)}.`;
       }
-      emit(ctx, stmt.line, explanation, kind, [], needsInput);
+      emit(ctx, stmt.line, explanation, kind, [], needsInput, operation);
       yield* flush(ctx);
       return { type: 'normal' };
     }

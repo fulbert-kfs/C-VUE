@@ -276,4 +276,18 @@ int main() {
     expect(result.error).toBeUndefined();
     expect(result.steps.some((step) => step.needsInput)).toBe(false);
   });
+
+  it('distingue une lecture scanf d’une écriture printf', () => {
+    const result = runProgram(String.raw`#include <stdio.h>
+int main() {
+  int age = 0;
+  scanf("%d", &age);
+  printf("%d\n", age);
+  return 0;
+}
+`, '21');
+    expect(result.error).toBeUndefined();
+    expect(result.steps.some((step) => step.operation === 'read')).toBe(true);
+    expect(result.steps.some((step) => step.operation === 'write')).toBe(true);
+  });
 });
