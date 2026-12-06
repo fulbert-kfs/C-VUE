@@ -54,6 +54,8 @@ export interface StepSnapshot {
   output: string[];
   warnings: string[];
   changedCellIds: string[];
+  /** Vrai quand scanf a manqué d’entrée : l’interface doit réclamer une valeur. */
+  needsInput?: boolean;
 }
 
 export interface RunResult {
@@ -72,6 +74,7 @@ interface PendingEvent {
   variables: Variable[];
   output: string[];
   warnings: string[];
+  needsInput?: boolean;
 }
 
 interface LValue {
@@ -94,6 +97,7 @@ interface Context {
   warnings: string[];
   input: string;
   inputPos: number;
+  inputStarved: boolean;
   events: PendingEvent[];
   cellCounter: number;
   heapAddress: number;
@@ -244,12 +248,19 @@ function snapshot(ctx: Context): PendingEvent {
   };
 }
 
-function emit(ctx: Context, line: number | null, explanation: string, kind: StepKind, changedCellIds: string[] = []): void {
+function emit(
+  ctx: Context,
+  line: number | null,
+  explanation: string,
+  kind: StepKind,
+  changedCellIds: string[] = [],
+  needsInput = false,
+): void {
   ctx.stepCount += 1;
   if (ctx.stepCount > ctx.maxSteps) {
     throw new CVueError('Trop d’étapes exécutées. La boucle est-elle infinie ?', line ?? 1, 'execution');
   }
-  ctx.events.push({ ...snapshot(ctx), line, explanation, kind, changedCellIds });
+  ctx.events.push({ ...snapshot(ctx), line, explanation, kind, changedCellIds, needsInput });
 }
 
 function* flush(ctx: Context): Generator<PendingEvent, void> {
@@ -630,6 +641,7 @@ function scanfImpl(values: RValue[], _args: Expr[], line: number, ctx: Context):
   let count = 0;
   let fi = 0;
   let ti = 1;
+  ctx.inputStarved = false;
 
   while (fi < format.length && ti <= values.length) {
     const ch = format[fi];
@@ -644,6 +656,7 @@ function scanfImpl(values: RValue[], _args: Expr[], line: number, ctx: Context):
         fi += 1;
         continue;
       }
+      ctx.inputStarved = true;
       break;
     }
 
@@ -677,30 +690,45 @@ function scanfImpl(values: RValue[], _args: Expr[], line: number, ctx: Context):
 
     if (conversion === 'd' || conversion === 'i' || conversion === 'u') {
       const text = readInputNumber(ctx, /^[+-]?\d+/);
-      if (text === null) break;
+      if (text === null) {
+        ctx.inputStarved = true;
+        break;
+      }
       const value = Number.parseInt(text, 10);
       if (cell && target) writeSlot(cell, slot, { kind: 'number', value });
       count += 1;
     } else if (conversion === 'x' || conversion === 'o') {
       const text = readInputNumber(ctx, conversion === 'x' ? /^[+-]?(?:0[xX])?[0-9a-fA-F]+/ : /^[+-]?[0-7]+/);
-      if (text === null) break;
+      if (text === null) {
+        ctx.inputStarved = true;
+        break;
+      }
       const value = Number.parseInt(text, conversion === 'x' ? 16 : 8);
       if (cell && target) writeSlot(cell, slot, { kind: 'number', value });
       count += 1;
     } else if (conversion === 'f' || conversion === 'e' || conversion === 'g') {
       const text = readInputNumber(ctx, /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/);
-      if (text === null) break;
+      if (text === null) {
+        ctx.inputStarved = true;
+        break;
+      }
       if (cell && target) writeSlot(cell, slot, { kind: 'number', value: Number.parseFloat(text) });
       count += 1;
     } else if (conversion === 'c') {
-      if (ctx.inputPos >= ctx.input.length) break;
+      if (ctx.inputPos >= ctx.input.length) {
+        ctx.inputStarved = true;
+        break;
+      }
       const value = ctx.input[ctx.inputPos++];
       if (cell && target) writeSlot(cell, slot, { kind: 'char', value });
       count += 1;
     } else if (conversion === 's') {
       skipInputSpace(ctx);
       const match = ctx.input.slice(ctx.inputPos).match(/^\S+/);
-      if (!match) break;
+      if (!match) {
+        ctx.inputStarved = true;
+        break;
+      }
       const text = match[0];
       ctx.inputPos += text.length;
       if (cell && target && cell.type.kind === 'array') {
@@ -1198,9 +1226,11 @@ function* execStmt(stmt: Stmt, ctx: Context): Generator<PendingEvent, Flow> {
       }
 
       let initValue: RValue | undefined;
+      let initStarved = false;
       if (stmt.init) {
         const value = evalExpr(stmt.init, ctx);
         initValue = value;
+        initStarved = stmt.init.kind === 'call' && stmt.init.name === 'scanf' && ctx.inputStarved;
         if (value.kind === 'list') {
           value.items.forEach((item, index) => writeSlot(cell, String(index), item));
         } else if (value.kind === 'string' && isCharArray(cell.type)) {
@@ -1216,7 +1246,14 @@ function* execStmt(stmt: Stmt, ctx: Context): Generator<PendingEvent, Flow> {
       if (stmt.isConst) cell.isConst = true;
       currentFrame(ctx).vars[stmt.name] = { name: stmt.name, cellId: cell.id, type: cell.type };
       const explanation = describeDecl(stmt, ctx, cell, initValue);
-      emit(ctx, stmt.line, explanation, cell.type.kind === 'pointer' && stmt.init?.kind === 'call' ? 'alloc' : 'decl', [cell.id]);
+      emit(
+        ctx,
+        stmt.line,
+        explanation,
+        cell.type.kind === 'pointer' && stmt.init?.kind === 'call' ? 'alloc' : 'decl',
+        [cell.id],
+        initStarved,
+      );
       yield* flush(ctx);
       return { type: 'normal' };
     }
@@ -1225,6 +1262,7 @@ function* execStmt(stmt: Stmt, ctx: Context): Generator<PendingEvent, Flow> {
       const expr = stmt.expr;
       const before = ctx.output.length;
       const value = evalExpr(expr, ctx);
+      const needsInput = expr.kind === 'call' && expr.name === 'scanf' && ctx.inputStarved;
       let explanation: string;
       let kind: StepKind = 'assign';
       if (expr.kind === 'call' && (expr.name === 'malloc' || expr.name === 'calloc')) {
@@ -1248,7 +1286,7 @@ function* execStmt(stmt: Stmt, ctx: Context): Generator<PendingEvent, Flow> {
       } else {
         explanation = `Évaluation de ${exprText(expr)}.`;
       }
-      emit(ctx, stmt.line, explanation, kind);
+      emit(ctx, stmt.line, explanation, kind, [], needsInput);
       yield* flush(ctx);
       return { type: 'normal' };
     }
@@ -1385,6 +1423,7 @@ export function runProgram(source: string, input = ''): RunResult {
     warnings: [],
     input,
     inputPos: 0,
+    inputStarved: false,
     events: [],
     cellCounter: 0,
     heapAddress: 0x1000,

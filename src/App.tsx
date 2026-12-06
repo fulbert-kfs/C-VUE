@@ -228,6 +228,7 @@ export default function App() {
   const baseScene = useMemo(() => buildVisualScene(step), [step]);
   const scene = useMemo(() => applyNodePositions(baseScene, nodePositions), [baseScene, nodePositions]);
   const errorLine = result.error?.line ?? null;
+  const needsInput = Boolean(step?.needsInput);
   const hoverInfo = useMemo(() => {
     const cells = new Map(step.cells.map((cell) => [cell.id, cell]));
     const info: Record<string, { type: string; value: string; address: string }> = {};
@@ -380,7 +381,13 @@ export default function App() {
     const timeout = window.setTimeout(() => {
       const next = safeIndex + 1;
       setStepIndex(next);
-      if (next >= steps.length - 1 || breakpoints.has(steps[next].line ?? -1)) setPlaying(false);
+      if (
+        next >= steps.length - 1 ||
+        steps[next].needsInput ||
+        breakpoints.has(steps[next].line ?? -1)
+      ) {
+        setPlaying(false);
+      }
     }, 700 / speed);
     return () => window.clearTimeout(timeout);
   }, [playing, safeIndex, steps, speed, breakpoints]);
@@ -834,7 +841,12 @@ export default function App() {
                 closeLabel="Masquer les panneaux"
                 onToggleCollapse={() => setPanelsOpen(false)}
               >
-                <ConsoleOutput output={step.output} input={programInput} onInputChange={setProgramInput} />
+                <ConsoleOutput
+                  output={step.output}
+                  input={programInput}
+                  onInputChange={setProgramInput}
+                  needsInput={needsInput}
+                />
               </MacWindow>
             </div>
           ) : null}

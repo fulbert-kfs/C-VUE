@@ -237,4 +237,43 @@ int main() {
     expect(result.error).toBeUndefined();
     expect(output(result)).toBe('1 7 0\n');
   });
+
+  it('signale une entrée manquante pour scanf', () => {
+    const result = runProgram(String.raw`#include <stdio.h>
+int main() {
+  int age = 0;
+  scanf("%d", &age);
+  printf("%d\n", age);
+  return 0;
+}
+`);
+    expect(result.error).toBeUndefined();
+    expect(result.steps.some((step) => step.needsInput)).toBe(true);
+  });
+
+  it('signale une entrée partielle pour scanf', () => {
+    const result = runProgram(String.raw`#include <stdio.h>
+int main() {
+  int a;
+  int b;
+  scanf("%d %d", &a, &b);
+  return 0;
+}
+`, '7');
+    expect(result.error).toBeUndefined();
+    expect(result.steps.some((step) => step.needsInput)).toBe(true);
+  });
+
+  it('ne signale rien quand scanf a lu toute l’entrée', () => {
+    const result = runProgram(String.raw`#include <stdio.h>
+int main() {
+  int age = 0;
+  scanf("%d", &age);
+  printf("%d\n", age);
+  return 0;
+}
+`, '21');
+    expect(result.error).toBeUndefined();
+    expect(result.steps.some((step) => step.needsInput)).toBe(false);
+  });
 });

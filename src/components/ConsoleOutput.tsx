@@ -1,18 +1,32 @@
+import { useEffect, useRef } from 'react';
+
 interface ConsoleOutputProps {
   output: string[];
   input: string;
   onInputChange: (value: string) => void;
+  needsInput?: boolean;
 }
 
-export function ConsoleOutput({ output, input, onInputChange }: ConsoleOutputProps) {
+export function ConsoleOutput({ output, input, onInputChange, needsInput = false }: ConsoleOutputProps) {
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const lines = output.flatMap((chunk) => chunk.replace(/\n$/, '').split('\n'));
+
+  useEffect(() => {
+    if (needsInput) inputRef.current?.focus();
+  }, [needsInput]);
 
   return (
     <div className="console">
-      <div className="console-input">
-        <label htmlFor="program-input">Entrée simulée</label>
+      <div className={`console-input ${needsInput ? 'is-waiting' : ''}`}>
+        {needsInput ? (
+          <p className="console-waiting" role="status">
+            <span aria-hidden="true">›</span> Le programme attend une valeur pour <code>scanf</code>.
+          </p>
+        ) : null}
+        <label htmlFor="program-input">{needsInput ? 'Entrée attendue' : 'Entrée simulée'}</label>
         <textarea
           id="program-input"
+          ref={inputRef}
           value={input}
           rows={2}
           placeholder="Ex. : 12 4.5 Alice"
