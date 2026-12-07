@@ -234,7 +234,9 @@ const editorTheme = EditorView.theme({
   '.cm-lintRange-error': { backgroundImage: 'none', borderBottom: '2px wavy var(--error)' },
   '.cm-diagnostic': { padding: '6px 8px', fontFamily: '"Manrope", sans-serif', fontSize: '12px' },
   '.cm-diagnostic-error': { borderLeft: '3px solid var(--error)' },
-  '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { backgroundColor: 'var(--selection)' },
+  '.cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: 'var(--selection) !important' },
+  '.cm-content ::selection': { backgroundColor: 'var(--selection)' },
+  '&.cm-focused .cm-cursor': { borderLeftColor: 'var(--accent)' },
   '.cm-breakpointGutter': { width: '22px' },
   '.cm-breakpointGutter .cm-gutterElement': { padding: '0' },
   '.breakpoint-mark': {
