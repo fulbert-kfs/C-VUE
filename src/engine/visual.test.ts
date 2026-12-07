@@ -25,11 +25,11 @@ function overlaps(a: VisualNode, b: VisualNode): boolean {
   );
 }
 
-function expectNoOverlap(scene: VisualScene, kinds: VisualNode['kind'][]): void {
+function expectNoOverlap(scene: VisualScene, kinds: VisualNode['kind'][], label = ''): void {
   const nodes = scene.nodes.filter((node) => kinds.includes(node.kind));
   for (let i = 0; i < nodes.length; i += 1) {
     for (let j = i + 1; j < nodes.length; j += 1) {
-      expect(overlaps(nodes[i], nodes[j]), `${nodes[i].id} et ${nodes[j].id} se chevauchent`).toBe(false);
+      expect(overlaps(nodes[i], nodes[j]), `${label} ${nodes[i].id} et ${nodes[j].id} se chevauchent`).toBe(false);
     }
   }
 }
@@ -234,7 +234,7 @@ int main() {
       const result = runProgram(example.code);
       expect(result.error).toBeUndefined();
       result.steps.forEach((step) => {
-        expectNoOverlap(buildVisualScene(step), ['record', 'root', 'null']);
+        expectNoOverlap(buildVisualScene(step), ['record', 'root', 'null'], `${example.id} étape ${step.index}`);
       });
     }
   });

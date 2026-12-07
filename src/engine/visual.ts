@@ -454,7 +454,15 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
     placed.push(makeCellNode(cell, chosen.x, chosen.y, cells, changed, names));
   };
 
-  for (const root of roots) {
+  const placementRoots = [...roots].sort((left, right) => {
+    const rank = (root: RootMeta) => {
+      const cell = root.targetCellId ? cells.get(root.targetCellId) : undefined;
+      return cell ? KIND_RANK[graphKind(cell)] : 0;
+    };
+    return rank(right) - rank(left);
+  });
+
+  for (const root of placementRoots) {
     if (!root.targetCellId) continue;
     const start = cells.get(root.targetCellId);
     if (!start) continue;
@@ -473,6 +481,7 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
 
     if (kind === 'tree') {
       let leaf = 0;
+      const newIds: string[] = [];
       const place = (id: string, depth: number, stack: Set<string>): number => {
         if (stack.has(id)) return positions.get(id)?.y ?? nonListY - 10;
         const branchStack = new Set(stack).add(id);
@@ -490,10 +499,29 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
           const childYs = children.map((childId) => place(childId, depth + 1, branchStack));
           y = existing?.y ?? childYs.reduce((sum, value) => sum + value, 0) / childYs.length;
         }
-        if (!positions.has(id)) positions.set(id, { x: 196 + depth * 238, y });
+        if (!positions.has(id)) {
+          positions.set(id, { x: 196 + depth * 238, y });
+          newIds.push(id);
+        }
         return y;
       };
       place(root.targetCellId, 0, new Set());
+
+      // Un arbre construit pendant un appel peut coexister avec un arbre déjà affiché.
+      const treeNodes = () => newIds.flatMap((id) => {
+        const cell = cells.get(id);
+        const position = positions.get(id);
+        return cell && position ? [makeCellNode(cell, position.x, position.y, cells, changed, names)] : [];
+      });
+      let attempts = 0;
+      while (attempts < 12 && treeNodes().some((node) => placed.some((other) => intersects(node, other)))) {
+        attempts += 1;
+        for (const id of newIds) {
+          const position = positions.get(id)!;
+          positions.set(id, { x: position.x + COLUMN_SPACING, y: position.y });
+        }
+      }
+
       fresh.forEach((id) => {
         const position = positions.get(id);
         if (!position) return;
