@@ -151,30 +151,74 @@ function readPositionSets(): PositionSets {
   }
 }
 
+function decodeShareHash(): { code: string; name: string } | null {
+  const hash = window.location.hash.replace(/^#/, '');
+  if (!hash) return null;
+  const params = new URLSearchParams(hash);
+  const encoded = params.get('p');
+  if (!encoded) return null;
+  try {
+    const binary = atob(encoded.replace(/-/g, '+').replace(/_/g, '/'));
+    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+    const code = new TextDecoder().decode(bytes);
+    const name = params.get('n')?.trim() || 'partage.c';
+    return { code, name };
+  } catch {
+    return null;
+  }
+}
+
+function encodeShare(code: string): string {
+  const bytes = new TextEncoder().encode(code);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+// Lu une seule fois : React StrictMode appelle l’initialiseur d’état deux fois,
+// et un second passage ne doit pas perdre le lien partagé déjà consommé.
+const initialShare = typeof window === 'undefined' ? null : decodeShareHash();
+
 function loadWorkspace(): WorkspaceState {
   const examples = EXAMPLES.map((example) => ({ id: example.id, label: example.title, code: example.code }));
   const stored = readStored('workspace', '');
+  let workspace: WorkspaceState;
   if (stored) {
     try {
-      return readWorkspace(JSON.parse(stored) as unknown, examples);
+      workspace = readWorkspace(JSON.parse(stored) as unknown, examples);
     } catch {
       // A damaged tree falls back to the examples below.
+      workspace = defaultWorkspace(examples);
+    }
+  } else {
+    const legacyCode = readStored('code', '');
+    const legacyExample = readStored('example', '');
+    if (legacyCode || legacyExample) {
+      const example = EXAMPLES.find((item) => item.id === legacyExample);
+      const file: WorkspaceFile = {
+        id: makeId(),
+        kind: 'file',
+        name: example ? `${example.title}.c` : 'programme.c',
+        code: legacyCode || example?.code || STARTER_CODE,
+        ...(example ? { exampleId: example.id } : {}),
+      };
+      workspace = { entries: [...defaultWorkspace(examples).entries, file], activeId: file.id };
+    } else {
+      workspace = defaultWorkspace(examples);
     }
   }
-  const legacyCode = readStored('code', '');
-  const legacyExample = readStored('example', '');
-  if (legacyCode || legacyExample) {
-    const example = EXAMPLES.find((item) => item.id === legacyExample);
+
+  const shared = initialShare;
+  if (shared) {
     const file: WorkspaceFile = {
       id: makeId(),
       kind: 'file',
-      name: example ? `${example.title}.c` : 'programme.c',
-      code: legacyCode || example?.code || STARTER_CODE,
-      ...(example ? { exampleId: example.id } : {}),
+      name: uniqueName(workspace.entries, null, shared.name),
+      code: shared.code,
     };
-    return { entries: [...defaultWorkspace(examples).entries, file], activeId: file.id };
+    workspace = { entries: addEntry(workspace.entries, null, file), activeId: file.id };
   }
-  return defaultWorkspace(examples);
+  return workspace;
 }
 
 export default function App() {
@@ -438,6 +482,18 @@ export default function App() {
     setStepIndex(0);
   }, []);
 
+  const runToCursor = useCallback(() => {
+    const target = cursorLine;
+    const from = safeIndex + (steps[safeIndex]?.line === target ? 1 : 0);
+    const next = steps.findIndex((step, index) => index > from && step.line === target);
+    setPlaying(false);
+    if (next >= 0) {
+      setStepIndex(next);
+    } else {
+      setToast(`Aucune prochaine étape sur la ligne ${target}.`);
+    }
+  }, [cursorLine, safeIndex, steps]);
+
   const toggleBreakpoint = useCallback((line: number) => {
     setBreakpoints((current) => {
       const next = new Set(current);
@@ -625,6 +681,19 @@ export default function App() {
     }
   }, [code]);
 
+  const shareCode = useCallback(async () => {
+    const encoded = encodeShare(code);
+    const name = activeFile?.name ?? 'programme.c';
+    const url = `${window.location.origin}${window.location.pathname}#p=${encoded}&n=${encodeURIComponent(name)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setToast('Lien de partage copié. Il rouvre ce fichier chez votre destinataire.');
+    } catch {
+      window.location.hash = `p=${encoded}&n=${encodeURIComponent(name)}`;
+      setToast('Lien de partage placé dans la barre d’adresse.');
+    }
+  }, [code, activeFile?.name]);
+
   const downloadCode = useCallback(() => {
     const blob = new Blob([code], { type: 'text/x-c;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -688,6 +757,9 @@ export default function App() {
       case 'copy':
         void copyCode();
         break;
+      case 'share':
+        void shareCode();
+        break;
       case 'download':
         downloadCode();
         break;
@@ -702,6 +774,9 @@ export default function App() {
         break;
       case 'stepBack':
         stepBack();
+        break;
+      case 'runToCursor':
+        runToCursor();
         break;
       case 'reset':
         reset();
@@ -719,7 +794,7 @@ export default function App() {
         setDialog('help');
         break;
     }
-  }, [copyCode, downloadCode, downloadProject, togglePlay, stepForward, stepBack, reset, createEntry, selectedEntryId, workspace.entries]);
+  }, [copyCode, shareCode, downloadCode, downloadProject, togglePlay, stepForward, stepBack, runToCursor, reset, createEntry, selectedEntryId, workspace.entries]);
 
   const handleNodeMove = useCallback((nodeId: string, position: Point) => {
     setPositionSets((current) => {
@@ -849,6 +924,7 @@ export default function App() {
                   currentIndex={safeIndex}
                   onSeek={(index) => { setPlaying(false); setStepIndex(index); }}
                   analyzing={analyzing}
+                  fileId={activeFile?.id}
                 />
               </MacWindow>
               <MacWindow

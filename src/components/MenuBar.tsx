@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChartLine, Copy, DownloadSimple, Folder, Question, Sun, Moon } from '@phosphor-icons/react';
+import { ChartLine, Copy, DownloadSimple, Folder, LinkSimple, Question, Sun, Moon } from '@phosphor-icons/react';
 
 export type MenuAction =
   | 'new'
@@ -7,11 +7,13 @@ export type MenuAction =
   | 'newFolder'
   | 'examples'
   | 'copy'
+  | 'share'
   | 'download'
   | 'downloadProject'
   | 'run'
   | 'step'
   | 'stepBack'
+  | 'runToCursor'
   | 'reset'
   | 'panels'
   | 'explorer'
@@ -37,6 +39,7 @@ const MENUS: Record<MenuName, Array<{ label: string; action: MenuAction; icon?: 
     { label: 'Nouveau dossier', action: 'newFolder' },
     { label: 'Choisir un exemple', action: 'examples' },
     { label: 'Copier le code', action: 'copy', icon: Copy, hint: '⌘C' },
+    { label: 'Copier un lien de partage', action: 'share', icon: LinkSimple },
     { label: 'Télécharger le fichier .c', action: 'download', icon: DownloadSimple },
     { label: 'Télécharger le projet (.zip)', action: 'downloadProject', icon: DownloadSimple },
   ],
@@ -44,6 +47,7 @@ const MENUS: Record<MenuName, Array<{ label: string; action: MenuAction; icon?: 
     { label: 'Exécuter / Pause', action: 'run', hint: '⌘↵' },
     { label: 'Pas suivant', action: 'step', hint: 'F10' },
     { label: 'Pas précédent', action: 'stepBack', hint: 'F9' },
+    { label: "Exécuter jusqu'au curseur", action: 'runToCursor' },
     { label: 'Réinitialiser', action: 'reset', hint: 'F8' },
   ],
   Affichage: [

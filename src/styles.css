@@ -1839,6 +1839,138 @@ a:focus-visible,
   text-overflow: ellipsis;
 }
 
+.call-stack {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  counter-reset: frames;
+}
+
+.call-stack li {
+  display: grid;
+  grid-template-columns: minmax(80px, auto) 1fr;
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--paper);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+}
+
+.call-stack li.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.call-frame-name {
+  font-weight: 600;
+}
+
+.call-frame-vars {
+  overflow: hidden;
+  color: var(--ink-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.watch-form {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.watch-form input {
+  min-width: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--paper);
+  color: inherit;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+}
+
+.watch-form input:focus-visible {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent-soft);
+}
+
+.watch-add {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--paper);
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.watch-add:hover {
+  border-color: var(--accent);
+}
+
+.watch-expressions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.watch-expressions li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--paper);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+}
+
+.watch-expression {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.watch-result {
+  overflow: hidden;
+  color: var(--ink-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.watch-result.is-error {
+  color: var(--danger, #b42318);
+}
+
+.watch-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.watch-remove:hover {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
 .inspector-empty {
   margin: 0;
   color: var(--ink-muted);

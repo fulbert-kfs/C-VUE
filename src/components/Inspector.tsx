@@ -1,6 +1,6 @@
-import { useState } from 'react';
-import { Warning } from '@phosphor-icons/react';
-import { formatValue, typeName, type StepSnapshot } from '../engine/interpreter';
+import { useEffect, useState } from 'react';
+import { Warning, X } from '@phosphor-icons/react';
+import { evaluateWatch, formatValue, typeName, type StepSnapshot } from '../engine/interpreter';
 import { Timeline } from './Timeline';
 
 interface InspectorProps {
@@ -9,6 +9,26 @@ interface InspectorProps {
   currentIndex: number;
   onSeek: (index: number) => void;
   analyzing?: boolean;
+  fileId?: string;
+}
+
+function readWatches(fileId: string | undefined): string[] {
+  if (!fileId) return [];
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(`cvue.watch.${fileId}`) ?? '[]');
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function storeWatches(fileId: string | undefined, watches: string[]): void {
+  if (!fileId) return;
+  try {
+    localStorage.setItem(`cvue.watch.${fileId}`, JSON.stringify(watches));
+  } catch {
+    // Storage can be unavailable; the list still works for this session.
+  }
 }
 
 export const KIND_LABELS: Record<StepSnapshot['kind'], string> = {
@@ -23,10 +43,38 @@ export const KIND_LABELS: Record<StepSnapshot['kind'], string> = {
   error: 'erreur',
 };
 
-export function Inspector({ step, steps, currentIndex, onSeek, analyzing = false }: InspectorProps) {
+export function Inspector({ step, steps, currentIndex, onSeek, analyzing = false, fileId }: InspectorProps) {
   const [tab, setTab] = useState<'state' | 'timeline'>('state');
+  const [watchDraft, setWatchDraft] = useState('');
+  const [watches, setWatches] = useState<string[]>(() => readWatches(fileId));
   const cells = new Map(step.cells.map((cell) => [cell.id, cell]));
   const changed = new Set(step.changedCellIds);
+
+  useEffect(() => {
+    setWatches(readWatches(fileId));
+  }, [fileId]);
+
+  const addWatch = () => {
+    const text = watchDraft.trim();
+    if (!text) return;
+    setWatches((current) => {
+      if (current.includes(text)) return current;
+      const next = [...current, text].slice(0, 12);
+      storeWatches(fileId, next);
+      return next;
+    });
+    setWatchDraft('');
+  };
+
+  const removeWatch = (text: string) => {
+    setWatches((current) => {
+      const next = current.filter((item) => item !== text);
+      storeWatches(fileId, next);
+      return next;
+    });
+  };
+
+  const frames = [...step.frames].reverse();
 
   return (
     <div className="inspector">
@@ -62,6 +110,69 @@ export function Inspector({ step, steps, currentIndex, onSeek, analyzing = false
               {step.line !== null ? <span className="line-badge">ligne {step.line}</span> : null}
             </div>
             <p>{step.explanation}</p>
+          </div>
+
+          {step.frames.length > 1 ? (
+            <div className="inspector-section">
+              <h3>Pile d’appels</h3>
+              <ol className="call-stack">
+                {frames.map((frame) => (
+                  <li key={frame.id} className={frame.id === step.activeFrameId ? 'is-active' : ''}>
+                    <span className="call-frame-name">{frame.name}()</span>
+                    <span className="call-frame-vars">
+                      {Object.keys(frame.vars).length === 0 ? '—' : Object.keys(frame.vars).join(', ')}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          ) : null}
+
+          <div className="inspector-section">
+            <h3>Espions</h3>
+            <form
+              className="watch-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                addWatch();
+              }}
+            >
+              <input
+                value={watchDraft}
+                onChange={(event) => setWatchDraft(event.target.value)}
+                placeholder="*p, tree->valeur, i + 1"
+                aria-label="Expression à espionner"
+              />
+              <button type="submit" className="watch-add">Ajouter</button>
+            </form>
+            {watches.length === 0 ? (
+              <p className="inspector-empty">Suivez une expression à chaque étape.</p>
+            ) : (
+              <ul className="watch-expressions">
+                {watches.map((text) => {
+                  const evaluated = evaluateWatch(text, step);
+                  return (
+                    <li key={text}>
+                      <code className="watch-expression">{text}</code>
+                      <span
+                        className={evaluated.error ? 'watch-result is-error' : 'watch-result'}
+                        title={evaluated.error ?? evaluated.value}
+                      >
+                        {evaluated.error ?? evaluated.value}
+                      </span>
+                      <button
+                        type="button"
+                        className="watch-remove"
+                        onClick={() => removeWatch(text)}
+                        aria-label={`Retirer ${text}`}
+                      >
+                        <X size={12} weight="bold" aria-hidden="true" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
 
           <div className="inspector-section">
