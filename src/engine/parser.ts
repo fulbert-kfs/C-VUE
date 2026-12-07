@@ -10,24 +10,30 @@ import type {
   Program,
   Stmt,
   StructDef,
+  SwitchCase,
   Token,
 } from './types';
 
-const ASSIGN_OPS = new Set(['=', '+=', '-=', '*=', '/=', '%=']);
+const ASSIGN_OPS = new Set(['=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>=']);
 const BINARY_PREC: Record<string, number> = {
   '||': 2,
   '&&': 3,
-  '==': 4,
-  '!=': 4,
-  '<': 5,
-  '>': 5,
-  '<=': 5,
-  '>=': 5,
-  '+': 6,
-  '-': 6,
-  '*': 7,
-  '/': 7,
-  '%': 7,
+  '|': 4,
+  '^': 5,
+  '&': 6,
+  '==': 7,
+  '!=': 7,
+  '<': 8,
+  '>': 8,
+  '<=': 8,
+  '>=': 8,
+  '<<': 9,
+  '>>': 9,
+  '+': 10,
+  '-': 10,
+  '*': 11,
+  '/': 11,
+  '%': 11,
 };
 
 const TYPE_SPECIFIERS = new Set([
@@ -75,6 +81,7 @@ class Parser {
   private structs: Record<string, StructDef> = {};
   private typedefs: Record<string, CType> = {};
   private functions: Record<string, FunctionDef> = {};
+  private enumConstants: Record<string, number> = {};
   private lastTypeConst = false;
 
   constructor(
@@ -123,6 +130,7 @@ class Parser {
     return (
       TYPE_SPECIFIERS.has(t.value) ||
       t.value === 'struct' ||
+      t.value === 'enum' ||
       t.value === 'const' ||
       Object.prototype.hasOwnProperty.call(this.typedefs, t.value)
     );
@@ -134,6 +142,10 @@ class Parser {
     if (this.take('struct')) {
       const name = this.expectIdent().value;
       base = { kind: 'struct', name };
+    } else if (this.take('enum')) {
+      if (this.current.type === 'ident') this.index += 1;
+      if (this.at('{')) this.parseEnumBody();
+      base = { kind: 'primitive', name: 'int' };
     } else if (this.current.type === 'ident' && Object.prototype.hasOwnProperty.call(this.typedefs, this.current.value)) {
       base = structuredClone(this.typedefs[this.tokens[this.index++].value]);
     } else {
@@ -147,6 +159,51 @@ class Parser {
       base = { kind: 'pointer', to: base };
     }
     return base;
+  }
+
+  private parseEnumBody(): void {
+    this.expect('{');
+    let next = 0;
+    while (!this.at('}') && this.current.type !== 'eof') {
+      const name = this.expectIdent().value;
+      if (this.take('=')) {
+        const expr = this.parseExpression(1);
+        const constant = this.constantNumber(expr);
+        if (constant === null) {
+          throw new CVueError(`La valeur de « ${name} » doit être une constante entière.`, this.previous.line);
+        }
+        next = constant;
+      }
+      this.enumConstants[name] = next;
+      next += 1;
+      if (!this.take(',')) break;
+    }
+    this.expect('}');
+  }
+
+  private constantNumber(expr: Expr): number | null {
+    if (expr.kind === 'number') return expr.value;
+    if (expr.kind === 'char') return expr.value.charCodeAt(0) || 0;
+    if (expr.kind === 'unary' && expr.op === '-' && expr.expr.kind === 'number') return -expr.expr.value;
+    if (expr.kind === 'binary') {
+      const left = this.constantNumber(expr.left);
+      const right = this.constantNumber(expr.right);
+      if (left === null || right === null) return null;
+      switch (expr.op) {
+        case '+': return left + right;
+        case '-': return left - right;
+        case '*': return left * right;
+        case '/': return right === 0 ? null : Math.trunc(left / right);
+        case '%': return right === 0 ? null : left % right;
+        case '<<': return left << right;
+        case '>>': return left >> right;
+        case '&': return left & right;
+        case '|': return left | right;
+        case '^': return left ^ right;
+        default: return null;
+      }
+    }
+    return null;
   }
 
   private parseStructDefinition(name?: string): StructDef {
@@ -179,8 +236,15 @@ class Parser {
     return this.tokens[this.index++];
   }
 
-  parseProgram(): Program {
-    const globals: Stmt[] = [];
+  parseIsolatedExpression(): Expr {
+    const expr = this.parseExpression(0);
+    if (this.current.type !== 'eof') {
+      throw new CVueError(`Texte inattendu après l’expression : « ${this.current.value} ».`, this.current.line);
+    }
+    return expr;
+  }
+
+  parseProgram(): Program {    const globals: Stmt[] = [];
 
     while (this.current.type !== 'eof') {
       if (this.take('typedef')) {
@@ -195,6 +259,14 @@ class Parser {
           const alias = this.expectIdent().value;
           this.typedefs[alias] = type;
         }
+        this.expect(';');
+        continue;
+      }
+
+      if (this.at('enum') && (this.tokens[this.index + 1]?.value === '{' || (this.tokens[this.index + 1]?.type === 'ident' && this.tokens[this.index + 2]?.value === '{'))) {
+        if (this.tokens[this.index + 1]?.type === 'ident') this.index += 1;
+        this.index += 1;
+        this.parseEnumBody();
         this.expect(';');
         continue;
       }
@@ -320,6 +392,48 @@ class Parser {
       return { kind: 'for', init, cond, update, body, line };
     }
 
+    if (this.take('do')) {
+      const body = this.parseStatement();
+      this.expect('while');
+      this.expect('(');
+      const cond = this.parseExpression(0);
+      this.expect(')');
+      this.expect(';');
+      return { kind: 'doWhile', cond, body, line };
+    }
+
+    if (this.at('switch')) {
+      this.index += 1;
+      this.expect('(');
+      const value = this.parseExpression(0);
+      this.expect(')');
+      this.expect('{');
+      const cases: SwitchCase[] = [];
+      while (!this.at('}') && this.current.type !== 'eof') {
+        const caseLine = this.current.line;
+        let caseValue: Expr | undefined;
+        if (this.take('case')) {
+          caseValue = this.parseExpression(0);
+          this.expect(':');
+        } else if (this.take('default')) {
+          this.expect(':');
+        } else {
+          throw new CVueError('Attendu « case » ou « default » dans un switch.', caseLine);
+        }
+        const statements: Stmt[] = [];
+        while (
+          !this.at('case') &&
+          !this.at('default') &&
+          !this.at('}')
+        ) {
+          statements.push(this.parseStatement());
+        }
+        cases.push({ value: caseValue, statements, line: caseLine });
+      }
+      this.expect('}');
+      return { kind: 'switch', value, cases, line };
+    }
+
     if (this.take('return')) {
       const expr = this.at(';') ? undefined : this.parseExpression(0);
       this.expect(';');
@@ -355,7 +469,7 @@ class Parser {
       if (ASSIGN_OPS.has(value)) {
         const prec = 1;
         if (prec < minPrec) break;
-        const op = this.tokens[this.index++].value as '=' | '+=' | '-=' | '*=' | '/=' | '%=';
+        const op = this.tokens[this.index++].value as '=' | '+=' | '-=' | '*=' | '/=' | '%=' | '&=' | '|=' | '^=' | '<<=' | '>>=';
         const right = this.parseExpression(prec);
         left = { kind: 'assign', op, left, right, line: this.tokens[this.index - 1].line };
         continue;
@@ -366,6 +480,15 @@ class Parser {
         const op = this.tokens[this.index++].value;
         const right = this.parseExpression(prec + 1);
         left = { kind: 'binary', op, left, right, line: this.previous.line };
+        continue;
+      }
+
+      if (value === '?' && minPrec <= 1) {
+        this.index += 1;
+        const thenExpr = this.parseExpression(0);
+        this.expect(':');
+        const otherwise = this.parseExpression(1);
+        left = { kind: 'conditional', cond: left, then: thenExpr, otherwise, line: this.previous.line };
         continue;
       }
 
@@ -457,10 +580,10 @@ class Parser {
       const expr = this.parsePrefix();
       return { kind: 'sizeof', expr, line };
     }
-    if (['&', '*', '!', '-', '+'].includes(token.value)) {
+    if (['&', '*', '!', '-', '+', '~'].includes(token.value)) {
       this.index += 1;
       const expr = this.parseExpression(8);
-      return { kind: 'unary', op: token.value as '&' | '*' | '!' | '-' | '+', expr, line };
+      return { kind: 'unary', op: token.value as '&' | '*' | '!' | '-' | '+' | '~', expr, line };
     }
     if (token.type === 'ident') {
       this.index += 1;
@@ -472,6 +595,9 @@ class Parser {
         }
         this.expect(')');
         return { kind: 'call', name: token.value, args, line };
+      }
+      if (Object.prototype.hasOwnProperty.call(this.enumConstants, token.value)) {
+        return { kind: 'number', value: this.enumConstants[token.value], line };
       }
       return { kind: 'ident', name: token.value, line };
     }
@@ -487,4 +613,12 @@ export function parse(source: string): Program {
   const tokens = tokenize(expanded);
   if (tokens.length <= 1) throw new CVueError('Le fichier est vide.', 1, 'analyse');
   return new Parser(tokens, includes, macros).parseProgram();
+}
+
+/** Analyse une expression isolée, utilisée par les espions de l’inspecteur. */
+export function parseExpressionSource(source: string): Expr {
+  const tokens = tokenize(source);
+  if (tokens.length <= 1) throw new CVueError('L’expression est vide.', 1, 'analyse');
+  const parser = new Parser(tokens);
+  return parser.parseIsolatedExpression();
 }

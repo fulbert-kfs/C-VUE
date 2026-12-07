@@ -51,7 +51,9 @@ export type Stmt =
   | BlockStmt
   | IfStmt
   | WhileStmt
+  | DoWhileStmt
   | ForStmt
+  | SwitchStmt
   | ReturnStmt
   | BranchStmt
   | EmptyStmt;
@@ -102,6 +104,26 @@ export interface ForStmt {
   line: number;
 }
 
+export interface DoWhileStmt {
+  kind: 'doWhile';
+  cond: Expr;
+  body: Stmt;
+  line: number;
+}
+
+export interface SwitchCase {
+  value?: Expr;
+  statements: Stmt[];
+  line: number;
+}
+
+export interface SwitchStmt {
+  kind: 'switch';
+  value: Expr;
+  cases: SwitchCase[];
+  line: number;
+}
+
 export interface ReturnStmt {
   kind: 'return';
   expr?: Expr;
@@ -133,7 +155,8 @@ export type Expr =
   | PostfixExpr
   | CastExpr
   | InitListExpr
-  | CharExpr;
+  | CharExpr
+  | ConditionalExpr;
 
 export interface NumberExpr {
   kind: 'number';
@@ -174,8 +197,16 @@ export interface SizeofExpr {
 
 export interface UnaryExpr {
   kind: 'unary';
-  op: '&' | '*' | '!' | '-' | '+';
+  op: '&' | '*' | '!' | '-' | '+' | '~';
   expr: Expr;
+  line: number;
+}
+
+export interface ConditionalExpr {
+  kind: 'conditional';
+  cond: Expr;
+  then: Expr;
+  otherwise: Expr;
   line: number;
 }
 
@@ -189,7 +220,7 @@ export interface BinaryExpr {
 
 export interface AssignExpr {
   kind: 'assign';
-  op: '=' | '+=' | '-=' | '*=' | '/=' | '%=';
+  op: '=' | '+=' | '-=' | '*=' | '/=' | '%=' | '&=' | '|=' | '^=' | '<<=' | '>>=';
   left: Expr;
   right: Expr;
   line: number;

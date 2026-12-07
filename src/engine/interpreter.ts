@@ -1,6 +1,6 @@
 import { HEADER_CONSTANTS, HEADER_FUNCTIONS, type SupportedHeader } from './libraries';
 import { CVueError } from './lexer';
-import { parse } from './parser';
+import { parse, parseExpressionSource } from './parser';
 import type { CType, Expr, PrimitiveName, Program, Stmt } from './types';
 
 export type RValue =
@@ -102,6 +102,7 @@ interface Context {
   inputPos: number;
   inputStarved: boolean;
   events: PendingEvent[];
+  deferred: PendingEvent[];
   cellCounter: number;
   heapAddress: number;
   stackAddress: number;
@@ -268,6 +269,9 @@ function emit(
 }
 
 function* flush(ctx: Context): Generator<PendingEvent, void> {
+  while (ctx.deferred.length > 0) {
+    yield ctx.deferred.shift()!;
+  }
   while (ctx.events.length > 0) {
     yield ctx.events.shift()!;
   }
@@ -364,6 +368,49 @@ function formatValue(value: RValue, cells: Map<string, Cell>): string {
       return '{ ... }';
     case 'void':
       return '(void)';
+  }
+}
+
+const EMPTY_PROGRAM: Program = {
+  structs: {},
+  typedefs: {},
+  globals: [],
+  functions: {},
+  includes: [],
+  macros: {},
+};
+
+export interface WatchValue {
+  value?: string;
+  error?: string;
+}
+
+/** Évalue une expression sur un instantané, sans modifier l’exécution. */
+export function evaluateWatch(source: string, snapshot: StepSnapshot): WatchValue {
+  try {
+    const expr = parseExpressionSource(source);
+    const cells = new Map(snapshot.cells.map((cell) => [cell.id, structuredClone(cell)]));
+    const ctx: Context = {
+      program: EMPTY_PROGRAM,
+      cells,
+      frames: structuredClone(snapshot.frames),
+      output: [],
+      warnings: [],
+      input: '',
+      inputPos: 0,
+      inputStarved: false,
+      events: [],
+      deferred: [],
+      cellCounter: 0,
+      heapAddress: 0x1000,
+      stackAddress: 0x7f00,
+      frameCounter: 0,
+      stepCount: 0,
+      maxSteps: Number.POSITIVE_INFINITY,
+    };
+    return { value: formatValue(evalExpr(expr, ctx), cells) };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : 'Expression invalide.' };
   }
 }
 
@@ -916,6 +963,7 @@ function evaluateCall(name: string, args: Expr[], line: number, ctx: Context): R
     });
 
     let flow: Flow = { type: 'normal' };
+    const nested: PendingEvent[] = [];
     const iterator = execBlock(fn.body, ctx);
     while (true) {
       const result = iterator.next();
@@ -923,12 +971,16 @@ function evaluateCall(name: string, args: Expr[], line: number, ctx: Context): R
         flow = result.value;
         break;
       }
+      nested.push(result.value);
     }
 
     ctx.frames.pop();
     for (const cell of ctx.cells.values()) {
       if (cell.frameId === frame.id) ctx.cells.delete(cell.id);
     }
+
+    // Les étapes du corps sont rejouées après l’appel, avec leur pile d’appels.
+    ctx.deferred.push(...nested);
 
     return flow.type === 'return' ? flow.value : { kind: 'void' };
   }
@@ -1009,11 +1061,16 @@ function evalExpr(expr: Expr, ctx: Context): RValue {
       }
       const value = evalExpr(expr.expr, ctx);
       if (expr.op === '!') return { kind: 'number', value: truthy(value) ? 0 : 1 };
+      if (expr.op === '~') return { kind: 'number', value: ~(numeric(value) | 0) };
       if (value.kind === 'bigint') {
         return { kind: 'bigint', value: expr.op === '-' ? -value.value : value.value };
       }
       return { kind: 'number', value: expr.op === '-' ? -numeric(value) : numeric(value) };
     }
+    case 'conditional':
+      return truthy(evalExpr(expr.cond, ctx))
+        ? evalExpr(expr.then, ctx)
+        : evalExpr(expr.otherwise, ctx);
     case 'binary': {
       const left = evalExpr(expr.left, ctx);
       if (expr.op === '&&') return truthy(left) ? (truthy(evalExpr(expr.right, ctx)) ? { kind: 'number', value: 1 } : { kind: 'number', value: 0 }) : { kind: 'number', value: 0 };
@@ -1052,6 +1109,11 @@ function evalExpr(expr: Expr, ctx: Context): RValue {
         case '>': return numberResult(useBig ? (bigA > bigB ? 1 : 0) : (a > b ? 1 : 0));
         case '<=': return numberResult(useBig ? (bigA <= bigB ? 1 : 0) : (a <= b ? 1 : 0));
         case '>=': return numberResult(useBig ? (bigA >= bigB ? 1 : 0) : (a >= b ? 1 : 0));
+        case '&': return numberResult((a | 0) & (b | 0));
+        case '|': return numberResult((a | 0) | (b | 0));
+        case '^': return numberResult((a | 0) ^ (b | 0));
+        case '<<': return numberResult((a | 0) << (b & 31));
+        case '>>': return numberResult((a | 0) >> (b & 31));
         default: throw new CVueError(`Opérateur « ${expr.op} » non pris en charge.`, expr.line, 'execution');
       }
     }
@@ -1063,7 +1125,7 @@ function evalExpr(expr: Expr, ctx: Context): RValue {
       const right = evalExpr(expr.right, ctx);
       let value = right;
       if (expr.op !== '=') {
-        const binaryOp = expr.op.slice(0, 1);
+        const binaryOp = expr.op.slice(0, -1);
         if (previous.kind === 'bigint' || right.kind === 'bigint') {
           const a = asBigInt(previous);
           const b = asBigInt(right);
@@ -1089,7 +1151,19 @@ function evalExpr(expr: Expr, ctx: Context): RValue {
               ? a - b
               : binaryOp === '*'
                 ? a * b
-                : divideNumbers(a, b, binaryOp as '/' | '%', expr.line);
+                : binaryOp === '/'
+                  ? divideNumbers(a, b, '/', expr.line)
+                  : binaryOp === '%'
+                    ? divideNumbers(a, b, '%', expr.line)
+                    : binaryOp === '&'
+                      ? ((a | 0) & (b | 0))
+                      : binaryOp === '|'
+                        ? ((a | 0) | (b | 0))
+                        : binaryOp === '^'
+                          ? ((a | 0) ^ (b | 0))
+                          : binaryOp === '<<'
+                            ? ((a | 0) << (b & 31))
+                            : ((a | 0) >> (b & 31));
           value = { kind: 'number', value: result };
         }
       }
@@ -1175,6 +1249,7 @@ function exprText(expr: Expr): string {
     case 'index': return `${exprText(expr.object)}[${exprText(expr.index)}]`;
     case 'unary': return `${expr.op}${exprText(expr.expr)}`;
     case 'cast': return `(${typeName(expr.type)})${exprText(expr.expr)}`;
+    case 'conditional': return `${exprText(expr.cond)} ? ${exprText(expr.then)} : ${exprText(expr.otherwise)}`;
     case 'assign': return `${exprText(expr.left)} ${expr.op} ${exprText(expr.right)}`;
     case 'call': return `${expr.name}(${expr.args.map(exprText).join(', ')})`;
     default: return '...';
@@ -1357,6 +1432,50 @@ function* execStmt(stmt: Stmt, ctx: Context): Generator<PendingEvent, Flow> {
       return { type: 'normal' };
     }
 
+    case 'doWhile': {
+      let iterations = 0;
+      while (true) {
+        if (iterations++ > MAX_LOOP_ITERATIONS) {
+          throw new CVueError('Boucle do…while trop longue, exécution arrêtée.', stmt.line, 'execution');
+        }
+        const flow = yield* execStmt(stmt.body, ctx);
+        if (flow.type === 'return') return flow;
+        if (flow.type === 'break') break;
+        const condition = truthy(evalExpr(stmt.cond, ctx));
+        emit(ctx, stmt.line, `Boucle do…while : ${exprText(stmt.cond)} est ${condition ? 'vraie' : 'fausse'}.`, 'branch');
+        yield* flush(ctx);
+        if (!condition) break;
+      }
+      return { type: 'normal' };
+    }
+
+    case 'switch': {
+      const subject = evalExpr(stmt.value, ctx);
+      emit(ctx, stmt.line, `Switch sur ${exprText(stmt.value)}.`, 'branch');
+      yield* flush(ctx);
+      let startIndex = -1;
+      for (let index = 0; index < stmt.cases.length; index += 1) {
+        const item = stmt.cases[index];
+        if (item.value && equalValues(subject, evalExpr(item.value, ctx))) {
+          startIndex = index;
+          break;
+        }
+      }
+      if (startIndex === -1) {
+        startIndex = stmt.cases.findIndex((item) => item.value === undefined);
+      }
+      if (startIndex === -1) return { type: 'normal' };
+      for (let index = startIndex; index < stmt.cases.length; index += 1) {
+        for (const inner of stmt.cases[index].statements) {
+          const flow = yield* execStmt(inner, ctx);
+          if (flow.type === 'return') return flow;
+          if (flow.type === 'break') return { type: 'normal' };
+          if (flow.type === 'continue') return flow;
+        }
+      }
+      return { type: 'normal' };
+    }
+
     case 'return': {
       const value = stmt.expr ? evalExpr(stmt.expr, ctx) : { kind: 'void' as const };
       emit(ctx, stmt.line, stmt.expr ? `Retour de ${formatValue(value, ctx.cells)}.` : 'Retour.', 'return');
@@ -1437,6 +1556,7 @@ export function runProgram(source: string, input = ''): RunResult {
     inputPos: 0,
     inputStarved: false,
     events: [],
+    deferred: [],
     cellCounter: 0,
     heapAddress: 0x1000,
     stackAddress: 0x7f00,
