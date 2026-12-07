@@ -732,29 +732,26 @@ export default function App() {
 
   const verifyWithGcc = useCallback(async () => {
     setGccStatus('running');
-    setGccMessage('Envoi du fichier actif au compilateur gcc…');
+    setGccMessage('Vérification du fichier actif dans le navigateur…');
     try {
-      const result = await checkWithGcc(code, { stdin: programInput });
+      const result = await checkWithGcc(code);
       const details = [result.stderr, result.stdout].filter(Boolean).join('\n\n').trim();
       if (result.ok) {
         setGccStatus('ok');
-        setGccMessage(details || 'Le programme compile (et s’exécute) sans erreur avec gcc.');
-        setToast('gcc : aucune erreur de compilation.');
+        setGccMessage(details || 'Aucune erreur détectée (vérification locale).');
+        setToast('Vérification : aucune erreur détectée.');
       } else {
         setGccStatus('error');
-        setGccMessage(details || `gcc a signalé une erreur (code ${result.exitCode ?? '?'}).`);
-        setToast('gcc a détecté un problème.');
+        setGccMessage(details || `Erreur détectée (code ${result.exitCode ?? '?'}).`);
+        setToast('Vérification : problème détecté.');
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Vérification gcc impossible.';
+      const message = error instanceof Error ? error.message : 'Vérification impossible.';
       setGccStatus('error');
-      setGccMessage(
-        `${message}\n\nAstuce : la vérification en ligne utilise l’API publique Piston. ` +
-        'Si elle est indisponible, utilisez le job CI "gcc-oracle" sur GitHub Actions ou lancez gcc en local.',
-      );
-      setToast('Vérification gcc indisponible.');
+      setGccMessage(message);
+      setToast('Vérification impossible.');
     }
-  }, [code, programInput]);
+  }, [code]);
 
   const handleMenuAction = useCallback((action: MenuAction) => {
     switch (action) {
