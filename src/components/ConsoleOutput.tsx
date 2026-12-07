@@ -1,13 +1,20 @@
 import { useEffect, useRef } from 'react';
 
+interface CompilerFeedback {
+  status: 'idle' | 'running' | 'ok' | 'error';
+  message: string;
+}
+
 interface ConsoleOutputProps {
   output: string[];
   input: string;
   onInputChange: (value: string) => void;
   needsInput?: boolean;
+  compiler?: CompilerFeedback;
+  onCheckGcc?: () => void;
 }
 
-export function ConsoleOutput({ output, input, onInputChange, needsInput = false }: ConsoleOutputProps) {
+export function ConsoleOutput({ output, input, onInputChange, needsInput = false, compiler, onCheckGcc }: ConsoleOutputProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const lines = output.flatMap((chunk) => chunk.replace(/\n$/, '').split('\n'));
 
@@ -17,6 +24,32 @@ export function ConsoleOutput({ output, input, onInputChange, needsInput = false
 
   return (
     <div className="console">
+      <div className="console-toolbar">
+        <div>
+          <span className="console-toolbar-title">Vérification gcc</span>
+          <span className="console-toolbar-hint">Compile le fichier actif avec un vrai compilateur C.</span>
+        </div>
+        <button
+          type="button"
+          className="pixel-button"
+          onClick={onCheckGcc}
+          disabled={!onCheckGcc || compiler?.status === 'running'}
+        >
+          {compiler?.status === 'running' ? 'Vérification…' : 'Vérifier avec gcc'}
+        </button>
+      </div>
+
+      {compiler && compiler.status !== 'idle' ? (
+        <div className={`compiler-result is-${compiler.status}`} role="status" aria-live="polite">
+          <p className="compiler-result-title">
+            {compiler.status === 'running' ? 'Compilation en cours…'
+              : compiler.status === 'ok' ? 'gcc : compilation réussie'
+              : 'gcc : problème détecté'}
+          </p>
+          {compiler.message ? <pre className="compiler-result-message">{compiler.message}</pre> : null}
+        </div>
+      ) : null}
+
       <div className={`console-input ${needsInput ? 'is-waiting' : ''}`}>
         {needsInput ? (
           <p className="console-waiting" role="status">

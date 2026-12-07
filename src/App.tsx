@@ -11,6 +11,7 @@ import {
 import { FolderSimple } from '@phosphor-icons/react';
 import { CodeEditor } from './components/CodeEditor';
 import { ConsoleOutput } from './components/ConsoleOutput';
+import { checkWithGcc } from './engine/compiler';
 import { Controls } from './components/Controls';
 import { Dialog } from './components/Dialog';
 import { FileExplorer } from './components/FileExplorer';
@@ -236,6 +237,8 @@ export default function App() {
   const [cursorLine, setCursorLine] = useState(1);
   const [dialog, setDialog] = useState<'examples' | 'help' | null>(null);
   const [toast, setToast] = useState('');
+  const [gccStatus, setGccStatus] = useState<'idle' | 'running' | 'ok' | 'error'>('idle');
+  const [gccMessage, setGccMessage] = useState('');
   const [panelsOpen, setPanelsOpen] = useState(() => readStored('panels-open', 'true') !== 'false');
   const [explorerVisible, setExplorerVisible] = useState(() => readStored('explorer-visible', 'true') !== 'false');
   const [visualOpen, setVisualOpen] = useState(false);
@@ -727,6 +730,32 @@ export default function App() {
     }
   }, [workspace.entries]);
 
+  const verifyWithGcc = useCallback(async () => {
+    setGccStatus('running');
+    setGccMessage('Envoi du fichier actif au compilateur gcc…');
+    try {
+      const result = await checkWithGcc(code, { stdin: programInput });
+      const details = [result.stderr, result.stdout].filter(Boolean).join('\n\n').trim();
+      if (result.ok) {
+        setGccStatus('ok');
+        setGccMessage(details || 'Le programme compile (et s’exécute) sans erreur avec gcc.');
+        setToast('gcc : aucune erreur de compilation.');
+      } else {
+        setGccStatus('error');
+        setGccMessage(details || `gcc a signalé une erreur (code ${result.exitCode ?? '?'}).`);
+        setToast('gcc a détecté un problème.');
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Vérification gcc impossible.';
+      setGccStatus('error');
+      setGccMessage(
+        `${message}\n\nAstuce : la vérification en ligne utilise l’API publique Piston. ` +
+        'Si elle est indisponible, utilisez le job CI "gcc-oracle" sur GitHub Actions ou lancez gcc en local.',
+      );
+      setToast('Vérification gcc indisponible.');
+    }
+  }, [code, programInput]);
+
   const handleMenuAction = useCallback((action: MenuAction) => {
     switch (action) {
       case 'new':
@@ -778,6 +807,9 @@ export default function App() {
       case 'runToCursor':
         runToCursor();
         break;
+      case 'checkGcc':
+        void verifyWithGcc();
+        break;
       case 'reset':
         reset();
         break;
@@ -794,7 +826,7 @@ export default function App() {
         setDialog('help');
         break;
     }
-  }, [copyCode, shareCode, downloadCode, downloadProject, togglePlay, stepForward, stepBack, runToCursor, reset, createEntry, selectedEntryId, workspace.entries]);
+  }, [copyCode, shareCode, downloadCode, downloadProject, togglePlay, stepForward, stepBack, runToCursor, verifyWithGcc, reset, createEntry, selectedEntryId, workspace.entries]);
 
   const handleNodeMove = useCallback((nodeId: string, position: Point) => {
     setPositionSets((current) => {
@@ -938,6 +970,8 @@ export default function App() {
                   input={programInput}
                   onInputChange={setProgramInput}
                   needsInput={needsInput}
+                  compiler={{ status: gccStatus, message: gccMessage }}
+                  onCheckGcc={verifyWithGcc}
                 />
               </MacWindow>
             </div>

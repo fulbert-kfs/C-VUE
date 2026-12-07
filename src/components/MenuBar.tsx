@@ -14,6 +14,7 @@ export type MenuAction =
   | 'step'
   | 'stepBack'
   | 'runToCursor'
+  | 'checkGcc'
   | 'reset'
   | 'panels'
   | 'explorer'
@@ -48,6 +49,7 @@ const MENUS: Record<MenuName, Array<{ label: string; action: MenuAction; icon?: 
     { label: 'Pas suivant', action: 'step', hint: 'F10' },
     { label: 'Pas précédent', action: 'stepBack', hint: 'F9' },
     { label: "Exécuter jusqu'au curseur", action: 'runToCursor' },
+    { label: 'Vérifier avec gcc', action: 'checkGcc' },
     { label: 'Réinitialiser', action: 'reset', hint: 'F8' },
   ],
   Affichage: [
