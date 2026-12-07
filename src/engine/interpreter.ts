@@ -1524,10 +1524,10 @@ function detectLeaks(ctx: Context): void {
   }
 }
 
-export function runProgram(source: string, input = ''): RunResult {
+export function runProgram(source: string, input = '', files: Record<string, string> = {}): RunResult {
   let program: Program;
   try {
-    program = parse(source);
+    program = parse(source, files);
   } catch (error) {
     if (!(error instanceof CVueError)) throw error;
     const failure: StepSnapshot = {

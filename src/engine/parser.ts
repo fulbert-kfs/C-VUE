@@ -606,13 +606,48 @@ class Parser {
   }
 }
 
-export function parse(source: string): Program {
-  const macros = collectDefines(source);
-  const expanded = preprocessDefines(source, macros);
-  const includes = collectIncludes(expanded);
+function resolveLocalIncludes(source: string, files: Record<string, string>, stack: string[] = []): string {
+  const lines = source.split(/\r?\n/);
+  const out: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    const match = line.match(/^\s*#\s*include\s*"([^"]+)"\s*$/);
+    if (!match) {
+      out.push(line);
+      continue;
+    }
+    const name = match[1].trim();
+    if (Object.prototype.hasOwnProperty.call(files, name)) {
+      if (stack.includes(name)) {
+        throw new CVueError(`Inclusion circulaire détectée pour "${name}".`, index + 1, 'analyse');
+      }
+      out.push(`/* include ${name} */`);
+      out.push(resolveLocalIncludes(files[name], files, [...stack, name]));
+      out.push(`/* end include ${name} */`);
+      continue;
+    }
+    throw new CVueError(
+      `Fichier local « ${name} » introuvable. Ajoutez-le dans l’explorateur (même nom) ou utilisez un en-tête système <...>.`,
+      index + 1,
+      'analyse',
+    );
+  }
+  return out.join('\n');
+}
+
+export function parse(source: string, files: Record<string, string> = {}): Program {
+  const merged = resolveLocalIncludes(source, files);
+  // Also merge other .c files (except the one already represented) when they look like standalone units?
+  // Simpler: the active source is the entry point; local includes pull in .h/.c as needed.
+  const macros = collectDefines(merged);
+  const expanded = preprocessDefines(merged, macros);
+  // Ignore local includes (resolved above) when collecting system/library includes.
+  const includes = collectIncludes(expanded).filter((name) => !Object.prototype.hasOwnProperty.call(files, name));
   const tokens = tokenize(expanded);
   if (tokens.length <= 1) throw new CVueError('Le fichier est vide.', 1, 'analyse');
-  return new Parser(tokens, includes, macros).parseProgram();
+  const macrosAsStrings: Record<string, string> = {};
+  for (const [name, value] of Object.entries(macros)) macrosAsStrings[name] = value;
+  return new Parser(tokens, includes, macrosAsStrings).parseProgram();
 }
 
 /** Analyse une expression isolée, utilisée par les espions de l’inspecteur. */

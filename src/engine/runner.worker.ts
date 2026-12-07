@@ -5,6 +5,7 @@ interface RunRequest {
   id: number;
   code: string;
   input: string;
+  files?: Record<string, string>;
 }
 
 interface RunResponse {
@@ -18,6 +19,6 @@ const scope = globalThis as unknown as {
 };
 
 scope.onmessage = (event) => {
-  const { id, code, input } = event.data;
-  scope.postMessage({ id, result: runCached(code, input) });
+  const { id, code, input, files } = event.data;
+  scope.postMessage({ id, result: runCached(code, input, files ?? {}) });
 };

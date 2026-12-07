@@ -2,7 +2,7 @@ import { CVueError } from './lexer';
 import { runProgram, type RunResult, type StepSnapshot } from './interpreter';
 
 /** À incrémenter quand la sémantique de l'interpréteur change, pour invalider le cache. */
-export const ENGINE_VERSION = 6;
+export const ENGINE_VERSION = 7;
 
 export function startStep(): StepSnapshot {
   return {
@@ -20,9 +20,9 @@ export function startStep(): StepSnapshot {
   };
 }
 
-export function safeRun(source: string, input = ''): RunResult {
+export function safeRun(source: string, input = '', files: Record<string, string> = {}): RunResult {
   try {
-    return runProgram(source, input);
+    return runProgram(source, input, files);
   } catch (error) {
     if (error instanceof CVueError) {
       const prefix = error.phase === 'lexe' ? 'Erreur de lecture' : 'Erreur d’analyse';
@@ -47,15 +47,16 @@ export function safeRun(source: string, input = ''): RunResult {
 const cache = new Map<string, RunResult>();
 const MAX_CACHE_ENTRIES = 32;
 
-export function runCached(source: string, input = ''): RunResult {
-  const key = `${ENGINE_VERSION}:${source}\u0000${input}`;
+export function runCached(source: string, input = '', files: Record<string, string> = {}): RunResult {
+  const filesKey = JSON.stringify(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)));
+  const key = `${ENGINE_VERSION}:${source}\u0000${input}\u0000${filesKey}`;
   const hit = cache.get(key);
   if (hit) {
     cache.delete(key);
     cache.set(key, hit);
     return hit;
   }
-  const result = safeRun(source, input);
+  const result = safeRun(source, input, files);
   cache.set(key, result);
   if (cache.size > MAX_CACHE_ENTRIES) {
     const oldest = cache.keys().next().value;

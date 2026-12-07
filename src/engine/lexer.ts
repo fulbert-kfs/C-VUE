@@ -171,9 +171,19 @@ export function tokenize(source: string): Token[] {
 export function collectIncludes(source: string): string[] {
   const includes: string[] = [];
   source.split(/\r?\n/).forEach((line, index) => {
-    const match = line.match(/^\s*#\s*include\s*[<"]([^>"]+)[>"]/);
+    const match = line.match(/^\s*#\s*include\s*([<"])([^>"]+)[>"]/);
     if (!match) return;
-    const header = match[1].trim();
+    const delim = match[1];
+    const header = match[2].trim();
+    // Local includes ("file.h") are resolved by the parser when project files are provided.
+    // If one remains here unresolved, report it clearly.
+    if (delim === '"') {
+      if (isSupportedHeader(header)) {
+        if (!includes.includes(header)) includes.push(header);
+      }
+      // Unresolved local includes are ignored here; parser/runner may have already inlined them.
+      return;
+    }
     if (!isSupportedHeader(header)) {
       throw new CVueError(
         `Bibliothèque « ${header} » non prise en charge. En-têtes disponibles : ${[...SUPPORTED_HEADERS].map((name) => `<${name}>`).join(', ')}.`,

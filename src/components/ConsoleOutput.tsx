@@ -12,9 +12,13 @@ interface ConsoleOutputProps {
   needsInput?: boolean;
   compiler?: CompilerFeedback;
   onCheckGcc?: () => void;
+  expectedOutput?: string;
+  onExpectedOutputChange?: (value: string) => void;
+  onCompare?: () => void;
+  compareMessage?: string;
 }
 
-export function ConsoleOutput({ output, input, onInputChange, needsInput = false, compiler, onCheckGcc }: ConsoleOutputProps) {
+export function ConsoleOutput({ output, input, onInputChange, needsInput = false, compiler, onCheckGcc, expectedOutput = '', onExpectedOutputChange, onCompare, compareMessage }: ConsoleOutputProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const lines = output.flatMap((chunk) => chunk.replace(/\n$/, '').split('\n'));
 
@@ -81,6 +85,25 @@ export function ConsoleOutput({ output, input, onInputChange, needsInput = false
           ))}
         </ol>
       )}
+
+      {onExpectedOutputChange ? (
+        <div className="console-input" style={{ borderTop: '1px solid var(--border)' }}>
+          <label htmlFor="expected-output">Sortie attendue (comparaison)</label>
+          <textarea
+            id="expected-output"
+            value={expectedOutput}
+            rows={2}
+            placeholder="Collez la sortie attendue pour comparer (côté client)"
+            spellCheck={false}
+            onChange={(event) => onExpectedOutputChange(event.target.value)}
+          />
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <button type="button" className="pixel-button" onClick={onCompare} disabled={!onCompare}>Comparer la sortie</button>
+            <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>Compare la sortie de l’interpréteur à la sortie attendue (sans serveur).</span>
+          </div>
+          {compareMessage ? <pre className="compiler-result-message" style={{ marginTop: 8, whiteSpace: 'pre-wrap' }}>{compareMessage}</pre> : null}
+        </div>
+      ) : null}
     </div>
   );
 }

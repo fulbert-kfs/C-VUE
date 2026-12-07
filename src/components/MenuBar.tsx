@@ -15,6 +15,7 @@ export type MenuAction =
   | 'stepBack'
   | 'runToCursor'
   | 'checkGcc'
+  | 'exercises'
   | 'reset'
   | 'panels'
   | 'explorer'
@@ -58,7 +59,10 @@ const MENUS: Record<MenuName, Array<{ label: string; action: MenuAction; icon?: 
     { label: 'Voir la visualisation', action: 'visualization', icon: ChartLine },
     { label: 'Basculer le thème', action: 'theme', icon: Sun },
   ],
-  Aide: [{ label: 'Raccourcis et limites', action: 'help', icon: Question }],
+  Aide: [
+    { label: 'Exercices guidés', action: 'exercises' },
+    { label: 'Raccourcis et limites', action: 'help', icon: Question },
+  ],
 };
 
 export function MenuBar({ theme, onAction, running, panelsOpen, explorerVisible, visualOpen }: MenuBarProps) {

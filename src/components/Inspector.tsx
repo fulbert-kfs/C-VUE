@@ -10,6 +10,9 @@ interface InspectorProps {
   onSeek: (index: number) => void;
   analyzing?: boolean;
   fileId?: string;
+  breakpoints?: Map<number, string>;
+  onSetBreakpointCondition?: (line: number, condition: string) => void;
+  onRemoveBreakpoint?: (line: number) => void;
 }
 
 function readWatches(fileId: string | undefined): string[] {
@@ -43,7 +46,7 @@ export const KIND_LABELS: Record<StepSnapshot['kind'], string> = {
   error: 'erreur',
 };
 
-export function Inspector({ step, steps, currentIndex, onSeek, analyzing = false, fileId }: InspectorProps) {
+export function Inspector({ step, steps, currentIndex, onSeek, analyzing = false, fileId, breakpoints, onSetBreakpointCondition, onRemoveBreakpoint }: InspectorProps) {
   const [tab, setTab] = useState<'state' | 'timeline'>('state');
   const [watchDraft, setWatchDraft] = useState('');
   const [watches, setWatches] = useState<string[]>(() => readWatches(fileId));
@@ -204,6 +207,30 @@ export function Inspector({ step, steps, currentIndex, onSeek, analyzing = false
               <h3><Warning size={13} weight="bold" aria-hidden="true" /> Avertissements</h3>
               <ul>
                 {step.warnings.map((warning, index) => <li key={`${warning}-${index}`}>{warning}</li>)}
+              </ul>
+            </div>
+          ) : null}
+
+          {breakpoints && breakpoints.size > 0 ? (
+            <div className="inspector-section">
+              <h3>Points d’arrêt</h3>
+              <ul className="watch-expressions">
+                {[...breakpoints.entries()].sort((a,b)=>a[0]-b[0]).map(([line, cond]) => (
+                  <li key={line}>
+                    <code>ligne {line}{cond ? ` si ${cond}` : ''}</code>
+                    <span className="watch-value">
+                      {onSetBreakpointCondition ? (
+                        <button type="button" className="watch-remove" title="Ajouter/modifier condition" onClick={() => {
+                          const next = window.prompt(`Condition d'arrêt ligne ${line} (vide = inconditionnel). Ex: i == 5`, cond);
+                          if (next !== null) onSetBreakpointCondition(line, next);
+                        }}>cond.</button>
+                      ) : null}
+                      {onRemoveBreakpoint ? (
+                        <button type="button" className="watch-remove" aria-label={`Retirer le point d’arrêt ligne ${line}`} onClick={() => onRemoveBreakpoint(line)}><X size={12} weight="bold" aria-hidden="true" /></button>
+                      ) : null}
+                    </span>
+                  </li>
+                ))}
               </ul>
             </div>
           ) : null}

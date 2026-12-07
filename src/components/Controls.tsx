@@ -1,4 +1,4 @@
-import { ArrowCounterClockwise, Pause, Play, SkipBack, SkipForward } from '@phosphor-icons/react';
+import { ArrowBendDownRight, ArrowBendUpLeft, ArrowCounterClockwise, Pause, Play, SkipBack, SkipForward } from '@phosphor-icons/react';
 
 interface ControlsProps {
   index: number;
@@ -8,6 +8,9 @@ interface ControlsProps {
   onPlayPause: () => void;
   onStep: () => void;
   onStepBack: () => void;
+  onStepInto: () => void;
+  onStepOver: () => void;
+  onStepOut: () => void;
   onReset: () => void;
   onSeek: (index: number) => void;
   onSpeed: (speed: number) => void;
@@ -16,7 +19,7 @@ interface ControlsProps {
 const SPEEDS = [0.5, 1, 2, 4];
 
 export function Controls({
-  index, total, playing, speed, onPlayPause, onStep, onStepBack, onReset, onSeek, onSpeed,
+  index, total, playing, speed, onPlayPause, onStep, onStepBack, onStepInto, onStepOver, onStepOut, onReset, onSeek, onSpeed,
 }: ControlsProps) {
   const atEnd = index >= total - 1;
   return (
@@ -33,6 +36,17 @@ export function Controls({
         <button type="button" className="pixel-button" onClick={onStep} disabled={atEnd} title="Pas suivant (F10)">
           <SkipForward size={14} weight="bold" aria-hidden="true" />
           <span className="button-label">Suivant</span>
+        </button>
+        <button type="button" className="pixel-button" onClick={onStepOver} disabled={atEnd} title="Passer (step over)">
+          <span className="button-label">Passer</span>
+        </button>
+        <button type="button" className="pixel-button" onClick={onStepInto} disabled={atEnd} title="Entrer (step into)">
+          <ArrowBendDownRight size={14} weight="bold" aria-hidden="true" />
+          <span className="button-label">Entrer</span>
+        </button>
+        <button type="button" className="pixel-button" onClick={onStepOut} disabled={atEnd} title="Sortir (step out)">
+          <ArrowBendUpLeft size={14} weight="bold" aria-hidden="true" />
+          <span className="button-label">Sortir</span>
         </button>
         <button type="button" className="pixel-button" onClick={onReset} disabled={index === 0} title="Réinitialiser (F8)">
           <ArrowCounterClockwise size={14} weight="bold" aria-hidden="true" />

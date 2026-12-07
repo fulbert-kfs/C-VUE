@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { EXAMPLES } from './examples';
 import { evaluateWatch, runProgram, type RValue } from './interpreter';
+import { safeRun } from './runner';
 
 function numberValue(value: RValue | undefined): number {
   if (!value || value.kind !== 'number') throw new Error('Valeur numérique attendue.');
@@ -210,4 +211,15 @@ int main() {
     expect(inner!.frames.map((frame) => frame.name)).toEqual(['global', 'addition']);
     expect(result.steps[result.steps.length - 1].output).toEqual([]);
   });
+
+  it('résout un #include local depuis les fichiers du projet', () => {
+    const files = {
+      'main.c': '#include "defs.h"\n#include <stdio.h>\nint main() { printf("%d\\n", VALEUR); return 0; }\n',
+      'defs.h': '#define VALEUR 42\n',
+    };
+    const result = safeRun(files['main.c'], '', files);
+    expect(result.error).toBeUndefined();
+    expect(result.steps.at(-1)?.output.join('')).toBe('42\n');
+  });
 });
+

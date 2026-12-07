@@ -21,7 +21,9 @@ import { MemoryMap } from './components/MemoryMap';
 import { MenuBar, type MenuAction } from './components/MenuBar';
 import { StructureView } from './components/StructureView';
 import { EXAMPLES } from './engine/examples';
-import { formatValue, typeName, type RunResult } from './engine/interpreter';
+import { EXERCISES } from './engine/exercises';
+import { compareOutput } from './engine/compiler';
+import { evaluateWatch, formatValue, typeName, type RunResult } from './engine/interpreter';
 import { safeRun } from './engine/runner';
 import { applyNodePositions, type NodePositions, type Point } from './engine/layoutGrid';
 import { buildVisualScene } from './engine/visual';
@@ -79,19 +81,29 @@ function store(key: string, value: string): void {
   }
 }
 
-function readBreakpoints(fileId: string): Set<number> {
-  const raw = readStored(`breakpoints.${fileId}`, readStored('breakpoints', '[]'));
+function readBreakpoints(fileId: string): Map<number, string> {
+  const raw = readStored(`breakpoints-v2.${fileId}`, readStored(`breakpoints.${fileId}`, '[]'));
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set();
-    return new Set(parsed.filter((line): line is number => Number.isInteger(line) && line > 0));
+    if (Array.isArray(parsed)) {
+      return new Map(parsed.filter((line): line is number => Number.isInteger(line) && line > 0).map((l) => [l, '']));
+    }
+    if (parsed && typeof parsed === 'object') {
+      const entries = Object.entries(parsed as Record<string, unknown>)
+        .map(([k, v]) => [Number(k), typeof v === 'string' ? v : ''] as const)
+        .filter(([k]) => Number.isInteger(k) && k > 0);
+      return new Map(entries);
+    }
+    return new Map();
   } catch {
-    return new Set();
+    return new Map();
   }
 }
 
-function storeBreakpoints(fileId: string, lines: Set<number>): void {
-  store(`breakpoints.${fileId}`, JSON.stringify([...lines].sort((a, b) => a - b)));
+function storeBreakpoints(fileId: string, lines: Map<number, string>): void {
+  const obj: Record<string, string> = {};
+  for (const [line, cond] of [...lines.entries()].sort((a, b) => a[0] - b[0])) obj[String(line)] = cond;
+  store(`breakpoints-v2.${fileId}`, JSON.stringify(obj));
 }
 
 const DEFAULT_VISUAL_WIDTH = 640;
@@ -231,11 +243,23 @@ export default function App() {
   const [speed, setSpeed] = useState(1);
   const [visualMode, setVisualMode] = useState<VisualMode>('structure');
   const [zoom, setZoom] = useState<Zoom>(() => clampZoom(Number(readStored('zoom', String(DEFAULT_ZOOM)))));
-  const [breakpoints, setBreakpoints] = useState<Set<number>>(() => new Set());
+  // line -> condition expression ('' = unconditional)
+  const [breakpoints, setBreakpoints] = useState<Map<number, string>>(() => new Map());
   const breakpointsRef = useRef(breakpoints);
   breakpointsRef.current = breakpoints;
   const [cursorLine, setCursorLine] = useState(1);
-  const [dialog, setDialog] = useState<'examples' | 'help' | null>(null);
+  const [dialog, setDialog] = useState<'examples' | 'help' | 'exercises' | null>(null);
+  const [exerciseStatus, setExerciseStatus] = useState<Record<string, 'todo' | 'done'>>(() => {
+    try {
+      const parsed = JSON.parse(readStored('exercise-progress', '{}')) as Record<string, string>;
+      const out: Record<string, 'todo' | 'done'> = {};
+      for (const [k, v] of Object.entries(parsed)) if (v === 'done') out[k] = 'done';
+      return out;
+    } catch { return {}; }
+  });
+  const [exerciseFeedback, setExerciseFeedback] = useState('');
+  const [expectedOutput, setExpectedOutput] = useState(() => readStored('expected-output', ''));
+  const [compareMessage, setCompareMessage] = useState('');
   const [toast, setToast] = useState('');
   const [gccStatus, setGccStatus] = useState<'idle' | 'running' | 'ok' | 'error'>('idle');
   const [gccMessage, setGccMessage] = useState('');
@@ -262,13 +286,21 @@ export default function App() {
   const code = activeFile?.code ?? '';
   const exampleId = activeFile?.exampleId ?? 'custom';
 
+  const projectFiles = useMemo(() => {
+    const files: Record<string, string> = {};
+    for (const file of listFiles(workspace.entries)) {
+      files[file.name] = file.code;
+    }
+    return files;
+  }, [workspace.entries]);
+
   const [programInput, setProgramInput] = useState(() => readStored('program-input', ''));
-  const [result, setResult] = useState<RunResult>(() => safeRun(code, programInput));
+  const [result, setResult] = useState<RunResult>(() => safeRun(code, programInput, projectFiles));
   const [analyzing, setAnalyzing] = useState(false);
   const workerRef = useRef<Worker | null>(null);
   const runRequestRef = useRef(0);
-  const latestRun = useRef({ code, input: programInput });
-  latestRun.current = { code, input: programInput };
+  const latestRun = useRef({ code, input: programInput, files: projectFiles });
+  latestRun.current = { code, input: programInput, files: projectFiles };
 
   const steps = result.steps;
   const safeIndex = Math.min(stepIndex, steps.length - 1);
@@ -324,14 +356,14 @@ export default function App() {
     const id = ++runRequestRef.current;
     setAnalyzing(true);
     const timer = window.setTimeout(() => {
-      if (workerRef.current) workerRef.current.postMessage({ id, code, input: programInput });
+      if (workerRef.current) workerRef.current.postMessage({ id, code, input: programInput, files: projectFiles });
       else {
-        setResult(safeRun(code, programInput));
+        setResult(safeRun(code, programInput, projectFiles));
         setAnalyzing(false);
       }
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [code, programInput]);
+  }, [code, programInput, projectFiles]);
 
   useEffect(() => {
     store('program-input', programInput);
@@ -374,7 +406,7 @@ export default function App() {
   }, [activeFile?.id, code]);
 
   useEffect(() => {
-    setBreakpoints(activeFile ? readBreakpoints(activeFile.id) : new Set());
+    setBreakpoints(activeFile ? readBreakpoints(activeFile.id) : new Map());
   }, [activeFile?.id]);
 
   useEffect(() => {
@@ -434,8 +466,24 @@ export default function App() {
       if (steps[next].needsInput) {
         resumeOnInput.current = true;
         setPlaying(false);
-      } else if (next >= steps.length - 1 || breakpoints.has(steps[next].line ?? -1)) {
+        return;
+      }
+      if (next >= steps.length - 1) {
         setPlaying(false);
+        return;
+      }
+      const bpLine = steps[next].line ?? -1;
+      if (breakpoints.has(bpLine)) {
+        const cond = (breakpoints.get(bpLine) ?? '').trim();
+        if (!cond) {
+          setPlaying(false);
+          return;
+        }
+        const value = evaluateWatch(cond, steps[next]);
+        const truthy = typeof value === 'string'
+          ? (value !== '0' && value !== "'\\0'" && value !== 'false' && value !== '(erreur)' && value !== 'NULL')
+          : value !== null;
+        if (truthy) setPlaying(false);
       }
     }, 700 / speed);
     return () => window.clearTimeout(timeout);
@@ -480,6 +528,34 @@ export default function App() {
     setStepIndex((current) => Math.max(current - 1, 0));
   }, []);
 
+  const stepInto = useCallback(() => {
+    // same as next step (interpreter already records call steps)
+    setPlaying(false);
+    setStepIndex((current) => Math.min(current + 1, steps.length - 1));
+  }, [steps.length]);
+
+  const stepOver = useCallback(() => {
+    setPlaying(false);
+    const start = steps[safeIndex];
+    const depth = start?.frames.length ?? 0;
+    for (let i = safeIndex + 1; i < steps.length; i += 1) {
+      const s = steps[i];
+      if ((s.frames.length ?? 0) <= depth) { setStepIndex(i); return; }
+    }
+    setStepIndex(steps.length - 1);
+  }, [safeIndex, steps]);
+
+  const stepOut = useCallback(() => {
+    setPlaying(false);
+    const start = steps[safeIndex];
+    const depth = start?.frames.length ?? 0;
+    for (let i = safeIndex + 1; i < steps.length; i += 1) {
+      const s = steps[i];
+      if ((s.frames.length ?? 0) < depth) { setStepIndex(i); return; }
+    }
+    setStepIndex(steps.length - 1);
+  }, [safeIndex, steps]);
+
   const reset = useCallback(() => {
     setPlaying(false);
     setStepIndex(0);
@@ -499,9 +575,9 @@ export default function App() {
 
   const toggleBreakpoint = useCallback((line: number) => {
     setBreakpoints((current) => {
-      const next = new Set(current);
+      const next = new Map(current);
       if (next.has(line)) next.delete(line);
-      else next.add(line);
+      else next.set(line, '');
       return next;
     });
   }, []);
@@ -708,6 +784,29 @@ export default function App() {
     setToast('Fichier C téléchargé.');
   }, [code, activeFile?.name]);
 
+  useEffect(() => { store('exercise-progress', JSON.stringify(exerciseStatus)); }, [exerciseStatus]);
+  useEffect(() => { store('expected-output', expectedOutput); }, [expectedOutput]);
+
+  const loadExercise = useCallback((id: string) => {
+    const ex = EXERCISES.find((e) => e.id === id);
+    if (!ex) return;
+    updateCode(ex.starter);
+    setDialog('exercises');
+    setExerciseFeedback(`Exercice: ${ex.title} — ${ex.prompt}`);
+  }, [updateCode]);
+
+  const checkExercise = useCallback(async (id: string) => {
+    const ex = EXERCISES.find((e) => e.id === id);
+    if (!ex) return;
+    const cmp = await compareOutput(code, ex.expectedOutput, projectFiles, programInput);
+    if (cmp.ok) {
+      setExerciseStatus((s) => ({ ...s, [id]: 'done' }));
+      setExerciseFeedback(`✅ ${ex.title} : réussite. La sortie correspond.`);
+    } else {
+      setExerciseFeedback(`❌ ${ex.title} : pas encore.\n${cmp.diff}\n\nIndice : ${ex.hint}`);
+    }
+  }, [code, projectFiles, programInput]);
+
   const downloadProject = useCallback(async () => {
     const files = listFiles(workspace.entries);
     if (files.length === 0) {
@@ -730,11 +829,16 @@ export default function App() {
     }
   }, [workspace.entries]);
 
+  const compareWithExpected = useCallback(async () => {
+    const cmp = await compareOutput(code, expectedOutput, projectFiles, programInput);
+    setCompareMessage(cmp.ok ? '✅ La sortie correspond à la sortie attendue.' : cmp.diff);
+  }, [code, expectedOutput, projectFiles, programInput]);
+
   const verifyWithGcc = useCallback(async () => {
     setGccStatus('running');
     setGccMessage('Vérification du fichier actif dans le navigateur…');
     try {
-      const result = await checkWithGcc(code);
+      const result = await checkWithGcc(code, projectFiles);
       const details = [result.stderr, result.stdout].filter(Boolean).join('\n\n').trim();
       if (result.ok) {
         setGccStatus('ok');
@@ -751,7 +855,7 @@ export default function App() {
       setGccMessage(message);
       setToast('Vérification impossible.');
     }
-  }, [code]);
+  }, [code, projectFiles]);
 
   const handleMenuAction = useCallback((action: MenuAction) => {
     switch (action) {
@@ -806,6 +910,9 @@ export default function App() {
         break;
       case 'checkGcc':
         void verifyWithGcc();
+        break;
+      case 'exercises':
+        setDialog('exercises');
         break;
       case 'reset':
         reset();
@@ -921,7 +1028,7 @@ export default function App() {
                   errorLine={errorLine}
                   errorMessage={result.error?.message ?? null}
                   hoverInfo={hoverInfo}
-                  breakpoints={breakpoints}
+                  breakpoints={new Set(breakpoints.keys())}
                   onToggleBreakpoint={toggleBreakpoint}
                   onCursorLineChange={setCursorLine}
                   onRun={togglePlay}
@@ -954,6 +1061,21 @@ export default function App() {
                   onSeek={(index) => { setPlaying(false); setStepIndex(index); }}
                   analyzing={analyzing}
                   fileId={activeFile?.id}
+                  breakpoints={breakpoints}
+                  onSetBreakpointCondition={(line, condition) => {
+                    setBreakpoints((current) => {
+                      const next = new Map(current);
+                      if (next.has(line)) next.set(line, condition);
+                      return next;
+                    });
+                  }}
+                  onRemoveBreakpoint={(line) => {
+                    setBreakpoints((current) => {
+                      const next = new Map(current);
+                      next.delete(line);
+                      return next;
+                    });
+                  }}
                 />
               </MacWindow>
               <MacWindow
@@ -969,6 +1091,10 @@ export default function App() {
                   needsInput={needsInput}
                   compiler={{ status: gccStatus, message: gccMessage }}
                   onCheckGcc={verifyWithGcc}
+                  expectedOutput={expectedOutput}
+                  onExpectedOutputChange={setExpectedOutput}
+                  onCompare={() => { void compareWithExpected(); }}
+                  compareMessage={compareMessage}
                 />
               </MacWindow>
             </div>
@@ -1059,6 +1185,9 @@ export default function App() {
                   onPlayPause={togglePlay}
                   onStep={stepForward}
                   onStepBack={stepBack}
+                  onStepInto={stepInto}
+                  onStepOver={stepOver}
+                  onStepOut={stepOut}
                   onReset={reset}
                   onSeek={(index) => { setPlaying(false); setStepIndex(index); }}
                   onSpeed={setSpeed}
@@ -1107,6 +1236,25 @@ export default function App() {
                 <span>{example.description}</span>
               </button>
             ))}
+          </div>
+        </Dialog>
+      ) : null}
+
+      {dialog === 'exercises' ? (
+        <Dialog title="Exercices guidés" onClose={() => setDialog(null)}>
+          <div className="example-list">
+            <p className="dialog-intro">Charge un exercice, code ta solution, puis clique sur « Vérifier » (comparaison de sortie, côté client).</p>
+            {EXERCISES.map((ex) => (
+              <div className="example-option" key={ex.id}>
+                <strong>{ex.chapter} · {ex.title} {exerciseStatus[ex.id] === 'done' ? '✅' : ''}</strong>
+                <span>{ex.prompt}</span>
+                <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                  <button type="button" className="pixel-button" onClick={() => loadExercise(ex.id)}>Charger</button>
+                  <button type="button" className="pixel-button primary" onClick={() => { void checkExercise(ex.id); }}>Vérifier</button>
+                </div>
+              </div>
+            ))}
+            {exerciseFeedback ? <pre className="compiler-result-message" style={{ whiteSpace: 'pre-wrap', marginTop: 12 }}>{exerciseFeedback}</pre> : null}
           </div>
         </Dialog>
       ) : null}

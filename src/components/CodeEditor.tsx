@@ -33,7 +33,7 @@ interface CodeEditorProps {
   errorLine: number | null;
   errorMessage: string | null;
   hoverInfo: Record<string, VariableHoverInfo>;
-  breakpoints: Set<number>;
+  breakpoints: Set<number> | Map<number, string>;
   onToggleBreakpoint: (line: number) => void;
   onCursorLineChange: (line: number) => void;
   onRun: () => void;
@@ -191,12 +191,16 @@ class BreakpointMarker extends GutterMarker {
   }
 }
 
-function breakpointGutter(set: Set<number>, onToggle: (line: number) => void): Extension {
+function hasLine(set: Set<number> | Map<number, string>, line: number): boolean {
+  return set instanceof Map ? set.has(line) : set.has(line);
+}
+
+function breakpointGutter(set: Set<number> | Map<number, string>, onToggle: (line: number) => void): Extension {
   return gutter({
     class: 'cm-breakpointGutter',
     lineMarker: (view, line) => {
       const number = view.state.doc.lineAt(line.from).number;
-      return new BreakpointMarker(number, set.has(number), onToggle);
+      return new BreakpointMarker(number, hasLine(set, number), onToggle);
     },
   });
 }
