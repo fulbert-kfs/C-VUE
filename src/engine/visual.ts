@@ -555,14 +555,17 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
   const laidOut = new Set<string>();
   let orphanRowY = nonListY;
   let orphanChain: string | null = null;
+  let orphanAllFreed = false;
   for (const head of heads) {
     let cursor: string | null = head;
     let col = 0;
     const rowY = orphanRowY;
     const parts: string[] = [];
+    let allFreed = true;
     while (cursor && orphanListIds.has(cursor) && !laidOut.has(cursor) && !positions.has(cursor)) {
       laidOut.add(cursor);
       const cell = cells.get(cursor)!;
+      if (!cell.freed) allFreed = false;
       const x = 210 + col * COLUMN_SPACING;
       positions.set(cursor, { x, y: rowY });
       placed.push(makeCellNode(cell, x, rowY, cells, changed, names));
@@ -575,7 +578,7 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
     }
     if (col > 0) {
       orphanRowY += ROW_SPACING;
-      if (!orphanChain) orphanChain = parts.join(' -> ');
+      if (!orphanChain) { orphanChain = parts.join(' -> '); orphanAllFreed = allFreed; }
       if (dominantKind === 'empty') dominantKind = 'list';
     }
   }
@@ -710,13 +713,19 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
 
   const finalChain = chain ?? orphanChain ?? undefined;
   const finalKind = dominantKind === 'empty' && finalChain ? 'list' : dominantKind;
+  let summary = summaryFor(finalKind, roots.length);
+  if (!chain && orphanChain) {
+    summary = orphanAllFreed
+      ? `Liste libérée (orpheline) · ${roots.length} accès`
+      : `Liste orpheline (tas) · ${roots.length} accès`;
+  }
   return {
     kind: finalKind,
     nodes,
     edges,
     width,
     height,
-    summary: summaryFor(finalKind, roots.length),
+    summary,
     chain: finalChain,
   };
 }
