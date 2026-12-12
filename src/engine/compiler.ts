@@ -56,44 +56,60 @@ async function localCheck(source: string, files: Record<string, string> = {}, st
   };
 }
 
-// Optional client-side WASM compiler (tcc) loaded from CDN. No server owned by us.
-// If unavailable, we fall back to local verification.
-let wasmCompilerPromise: Promise<null | ((source: string, stdin: string) => Promise<CompilerResult>)> | null = null;
-
-async function loadWasmCompiler(): Promise<null | ((source: string, stdin: string) => Promise<CompilerResult>)> {
-  if (wasmCompilerPromise) return wasmCompilerPromise;
-  wasmCompilerPromise = (async () => {
-    try {
-      // @ts-ignore - optional CDN module, may not exist at typecheck time
-      const mod = await import(/* @vite-ignore */ 'https://unpkg.com/@astronautlabs/tcc@0.1.2/dist/index.js');
-      if (!mod?.Tcc) return null;
-      return async (source: string, _stdin: string): Promise<CompilerResult> => {
-        const tcc = await mod.Tcc.create();
-        try {
-          const out = await tcc.compileAndRun(source);
-          return { ok: true, stdout: String(out ?? ''), stderr: '', exitCode: 0, provider: 'tcc (WASM, navigateur)' };
-        } catch (e) {
-          const message = e instanceof Error ? e.message : String(e);
-          return { ok: false, stdout: '', stderr: message, exitCode: 1, provider: 'tcc (WASM, navigateur)' };
-        }
-      };
-    } catch {
-      return null;
-    }
-  })();
-  return wasmCompilerPromise;
+/**
+ * Vérification locale (rapide, sans téléchargement).
+ */
+export async function checkWithGcc(source: string, files: Record<string, string> = {}, stdin = ''): Promise<CompilerResult> {
+  return localCheck(source, files, stdin);
 }
 
 /**
- * Vérification côté client (sans serveur).
- * Tente un compilateur C WASM (tcc) si disponible, sinon vérification locale.
+ * Compilation/exécution réelle avec Clang/LLVM en WebAssembly (côté client).
+ * Les binaires sont téléchargés à la demande depuis un CDN statique puis mis en cache par le navigateur.
+ * Aucun serveur applicatif.
  */
-export async function checkWithGcc(source: string, files: Record<string, string> = {}, stdin = ''): Promise<CompilerResult> {
-  const wasm = await loadWasmCompiler();
-  if (wasm && Object.keys(files).length === 0) {
-    return wasm(source, stdin);
+export async function checkWithClangWasm(
+  source: string,
+  files: Record<string, string> = {},
+  onProgress?: (message: string) => void,
+): Promise<CompilerResult> {
+  if (Object.keys(files).length > 0) {
+    // Multi-file: merge local includes into one source for the wasm compiler.
+    const { parse } = await import('./parser');
+    // parse() resolves includes; but we need merged source. Reuse local check for multi-file for now.
+    try {
+      parse(source, files);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const line = (error as { line?: number }).line;
+      return { ok: false, stdout: '', stderr: line ? `ligne ${line}: ${message}` : message, exitCode: 1, provider: 'Clang WASM (pré-traitement)' };
+    }
+    // Fall back: run through local merged path by using the interpreter's view; simplest is to report.
+    onProgress?.('Multi-fichiers: vérification locale (le compilateur WASM mono-fichier sera étendu ensuite).');
+    const local = await localCheck(source, files);
+    return { ...local, provider: 'Vérification locale (multi-fichiers)' };
   }
-  return localCheck(source, files, stdin);
+
+  try {
+    const { compileAndRunClangWasm } = await import('./clangWasm');
+    const result = await compileAndRunClangWasm(source, onProgress);
+    return {
+      ok: result.ok,
+      stdout: result.stdout,
+      stderr: result.stderr,
+      exitCode: result.exitCode,
+      provider: 'Clang/LLVM (WASM, navigateur)',
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      stdout: '',
+      stderr: `Clang WASM indisponible (${message}).\n\nLa vérification locale reste disponible.`,
+      exitCode: null,
+      provider: 'Clang/LLVM (WASM)',
+    };
+  }
 }
 
 /** Compare la sortie interpréteur à une référence (sortie attendue). */

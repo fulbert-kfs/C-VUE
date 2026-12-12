@@ -12,13 +12,16 @@ interface ConsoleOutputProps {
   needsInput?: boolean;
   compiler?: CompilerFeedback;
   onCheckGcc?: () => void;
+  onCheckClang?: () => void;
+  clangStatus?: 'idle' | 'running' | 'ok' | 'error';
+  clangMessage?: string;
   expectedOutput?: string;
   onExpectedOutputChange?: (value: string) => void;
   onCompare?: () => void;
   compareMessage?: string;
 }
 
-export function ConsoleOutput({ output, input, onInputChange, needsInput = false, compiler, onCheckGcc, expectedOutput = '', onExpectedOutputChange, onCompare, compareMessage }: ConsoleOutputProps) {
+export function ConsoleOutput({ output, input, onInputChange, needsInput = false, compiler, onCheckGcc, onCheckClang, clangStatus = 'idle', clangMessage, expectedOutput = '', onExpectedOutputChange, onCompare, compareMessage }: ConsoleOutputProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const lines = output.flatMap((chunk) => chunk.replace(/\n$/, '').split('\n'));
 
@@ -30,27 +33,49 @@ export function ConsoleOutput({ output, input, onInputChange, needsInput = false
     <div className="console">
       <div className="console-toolbar">
         <div>
-          <span className="console-toolbar-title">Vérification gcc</span>
-          <span className="console-toolbar-hint">Compile le fichier actif avec un vrai compilateur C.</span>
+          <span className="console-toolbar-title">Vérification compilateur (côté client)</span>
+          <span className="console-toolbar-hint">Local instantané, ou Clang/LLVM WASM réel (téléchargé à la demande, puis mis en cache).</span>
         </div>
-        <button
-          type="button"
-          className="pixel-button"
-          onClick={onCheckGcc}
-          disabled={!onCheckGcc || compiler?.status === 'running'}
-        >
-          {compiler?.status === 'running' ? 'Vérification…' : 'Vérifier avec gcc'}
-        </button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="pixel-button"
+            onClick={onCheckGcc}
+            disabled={!onCheckGcc || compiler?.status === 'running'}
+          >
+            {compiler?.status === 'running' ? 'Vérification…' : 'Vérifier (local)'}
+          </button>
+          <button
+            type="button"
+            className="pixel-button"
+            onClick={onCheckClang}
+            disabled={!onCheckClang || clangStatus === 'running'}
+            title="Compile avec Clang/LLVM WebAssembly (téléchargement ~60 Mo la première fois, mis en cache navigateur)"
+          >
+            {clangStatus === 'running' ? 'Clang WASM…' : 'Compiler avec Clang WASM'}
+          </button>
+        </div>
       </div>
 
       {compiler && compiler.status !== 'idle' ? (
         <div className={`compiler-result is-${compiler.status}`} role="status" aria-live="polite">
           <p className="compiler-result-title">
-            {compiler.status === 'running' ? 'Compilation en cours…'
-              : compiler.status === 'ok' ? 'gcc : compilation réussie'
-              : 'gcc : problème détecté'}
+            {compiler.status === 'running' ? 'Vérification en cours…'
+              : compiler.status === 'ok' ? 'Vérification locale : OK'
+              : 'Vérification locale : problème détecté'}
           </p>
           {compiler.message ? <pre className="compiler-result-message">{compiler.message}</pre> : null}
+        </div>
+      ) : null}
+
+      {clangStatus !== 'idle' ? (
+        <div className={`compiler-result is-${clangStatus}`} role="status" aria-live="polite">
+          <p className="compiler-result-title">
+            {clangStatus === 'running' ? 'Clang/LLVM WASM : en cours…'
+              : clangStatus === 'ok' ? 'Clang/LLVM WASM : compilation/exécution OK'
+              : 'Clang/LLVM WASM : problème'}
+          </p>
+          {clangMessage ? <pre className="compiler-result-message">{clangMessage}</pre> : null}
         </div>
       ) : null}
 

@@ -11,7 +11,7 @@ import {
 import { FolderSimple } from '@phosphor-icons/react';
 import { CodeEditor } from './components/CodeEditor';
 import { ConsoleOutput } from './components/ConsoleOutput';
-import { checkWithGcc } from './engine/compiler';
+import { checkWithGcc, checkWithClangWasm } from './engine/compiler';
 import { Controls } from './components/Controls';
 import { Dialog } from './components/Dialog';
 import { FileExplorer } from './components/FileExplorer';
@@ -263,6 +263,8 @@ export default function App() {
   const [toast, setToast] = useState('');
   const [gccStatus, setGccStatus] = useState<'idle' | 'running' | 'ok' | 'error'>('idle');
   const [gccMessage, setGccMessage] = useState('');
+  const [clangStatus, setClangStatus] = useState<'idle' | 'running' | 'ok' | 'error'>('idle');
+  const [clangMessage, setClangMessage] = useState('');
   const [panelsOpen, setPanelsOpen] = useState(() => readStored('panels-open', 'true') !== 'false');
   const [explorerVisible, setExplorerVisible] = useState(() => readStored('explorer-visible', 'true') !== 'false');
   const [visualOpen, setVisualOpen] = useState(false);
@@ -857,6 +859,29 @@ export default function App() {
     }
   }, [code, projectFiles]);
 
+  const verifyWithClangWasm = useCallback(async () => {
+    setClangStatus('running');
+    setClangMessage('Préparation de Clang/LLVM WebAssembly…');
+    try {
+      const result = await checkWithClangWasm(code, projectFiles, (m) => setClangMessage(m));
+      const details = [result.stderr, result.stdout].filter(Boolean).join('\n\n').trim();
+      if (result.ok) {
+        setClangStatus('ok');
+        setClangMessage(details ? `${details}\n\n— ${result.provider}` : `Compilation/exécution réussie.\n\n— ${result.provider}`);
+        setToast('Clang WASM : exécution terminée.');
+      } else {
+        setClangStatus('error');
+        setClangMessage(details || `Erreur (code ${result.exitCode ?? '?'}).`);
+        setToast('Clang WASM : problème détecté.');
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Clang WASM indisponible.';
+      setClangStatus('error');
+      setClangMessage(message);
+      setToast('Clang WASM indisponible.');
+    }
+  }, [code, projectFiles]);
+
   const handleMenuAction = useCallback((action: MenuAction) => {
     switch (action) {
       case 'new':
@@ -1091,6 +1116,9 @@ export default function App() {
                   needsInput={needsInput}
                   compiler={{ status: gccStatus, message: gccMessage }}
                   onCheckGcc={verifyWithGcc}
+                  onCheckClang={() => { void verifyWithClangWasm(); }}
+                  clangStatus={clangStatus}
+                  clangMessage={clangMessage}
                   expectedOutput={expectedOutput}
                   onExpectedOutputChange={setExpectedOutput}
                   onCompare={() => { void compareWithExpected(); }}
