@@ -11,7 +11,11 @@ interface ClangRunResult { ok: boolean; stdout: string; stderr: string; exitCode
 interface WorkerResponse { id: number; result?: ClangRunResult; error?: string; progress?: string }
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
-const CDN = 'https://binji.github.io/wasm-clang';
+// Prefer local vendored assets (served from this site, no external dependency).
+// Fallback to the upstream static CDN if local assets are missing.
+const baseUrl = ((import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/');
+const LOCAL_BASE = new URL(`wasm-clang/`, self.location.origin + baseUrl).toString().replace(/\/$/, '');
+const CDN_BASE = 'https://binji.github.io/wasm-clang';
 
 type MemFS = {
   addFile(path: string, contents: Uint8Array | string): void;
@@ -33,11 +37,23 @@ type APIType = {
 
 let apiPromise: Promise<{ api: APIType; stdout: string[] }> | null = null;
 
-async function loadScript(url: string): Promise<void> {
-  const res = await fetch(url, { cache: 'force-cache' });
-  if (!res.ok) throw new Error(`Impossible de charger ${url} (${res.status})`);
+async function fetchWithFallback(filename: string): Promise<Response> {
+  // Try local first (self-hosted / GitHub Pages), then CDN.
+  for (const base of [LOCAL_BASE, CDN_BASE]) {
+    try {
+      const res = await fetch(`${base}/${filename}`, { cache: 'force-cache' });
+      if (res.ok) return res;
+    } catch {
+      // try next
+    }
+  }
+  throw new Error(`Impossible de charger ${filename} (ni local, ni CDN).`);
+}
+
+async function loadScriptWithFallback(filename: string): Promise<void> {
+  const res = await fetchWithFallback(filename);
   const text = await res.text();
-  (0, eval)(text + '\n//# sourceURL=' + url);
+  (0, eval)(text + '\n//# sourceURL=' + filename);
 }
 
 function getGlobalApiCtor(): new (opts: unknown) => APIType {
@@ -50,21 +66,19 @@ async function getApi(onProgress: (m: string) => void): Promise<{ api: APIType; 
   if (apiPromise) return apiPromise;
   apiPromise = (async () => {
     onProgress('Chargement du runtime Clang WASM…');
-    await loadScript(`${CDN}/shared.js`);
+    await loadScriptWithFallback('shared.js');
     const API = getGlobalApiCtor();
     const stdout: string[] = [];
 
     const api = new API({
       async readBuffer(filename: string): Promise<ArrayBuffer> {
         onProgress(`Téléchargement ${filename}…`);
-        const res = await fetch(`${CDN}/${filename}`, { cache: 'force-cache' });
-        if (!res.ok) throw new Error(`Échec téléchargement ${filename} (${res.status})`);
+        const res = await fetchWithFallback(filename);
         return res.arrayBuffer();
       },
       async compileStreaming(filename: string): Promise<WebAssembly.Module> {
         onProgress(`Téléchargement ${filename}…`);
-        const res = await fetch(`${CDN}/${filename}`, { cache: 'force-cache' });
-        if (!res.ok) throw new Error(`Échec téléchargement ${filename} (${res.status})`);
+        const res = await fetchWithFallback(filename);
         const bytes = await res.arrayBuffer();
         onProgress(`Compilation ${filename}…`);
         return WebAssembly.compile(bytes);
@@ -111,10 +125,6 @@ async function compileAndRunC(
   api.memfs.stdinStr = stdin;
   api.memfs.stdinStrPos = 0;
 
-  const input = filename;
-  const obj = 'main.o';
-  const wasm = 'main.wasm';
-
   const clang = await api.getModule('clang');
   const commonArgs = [
     '-disable-free',
@@ -124,22 +134,31 @@ async function compileAndRunC(
     '-ferror-limit', '19',
     '-fmessage-length', '120',
   ];
-  await api.run(clang, 'clang', '-cc1', '-emit-obj', ...commonArgs, '-O0', '-o', obj, '-x', 'c', input);
 
-  let hasObj = false;
-  try {
-    api.memfs.getFileContents(obj);
-    hasObj = true;
-  } catch {
-    hasObj = false;
-  }
-  if (!hasObj) {
-    const err = stdout.join('');
-    return { ok: false, stdout: '', stderr: err || 'Erreur de compilation (clang).', exitCode: 1 };
+  // Compile the entry file and any other .c files in the workspace (multi-.c project).
+  const cFiles = Array.from(new Set([
+    filename,
+    ...Object.keys(files).filter((n) => n.endsWith('.c')),
+  ]));
+  const objFiles: string[] = [];
+
+  for (let i = 0; i < cFiles.length; i++) {
+    const input = cFiles[i];
+    const obj = `main_${i}.o`;
+    stdout.length = 0;
+    await api.run(clang, 'clang', '-cc1', '-emit-obj', ...commonArgs, '-O0', '-o', obj, '-x', 'c', input);
+    let hasObj = false;
+    try { api.memfs.getFileContents(obj); hasObj = true; } catch { hasObj = false; }
+    if (!hasObj) {
+      const err = stdout.join('');
+      return { ok: false, stdout: '', stderr: err || `Erreur de compilation (${input}).`, exitCode: 1 };
+    }
+    objFiles.push(obj);
   }
 
   stdout.length = 0;
-  await api.link(obj, wasm);
+  const wasm = 'main.wasm';
+  await api.link(objFiles.join(' '), wasm);
   const wasmBytes = api.memfs.getFileContents(wasm);
   const testMod = await WebAssembly.compile(wasmBytes.buffer as ArrayBuffer);
 

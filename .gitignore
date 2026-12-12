@@ -8,3 +8,10 @@ dist/
 DESIGN.md
 PRODUCT.md
 REVIEW.md
+
+# Vendored Clang WASM binaries (downloaded by scripts/fetch-clang-wasm.mjs)
+/public/wasm-clang/clang
+/public/wasm-clang/lld
+/public/wasm-clang/sysroot.tar
+/public/wasm-clang/memfs
+/public/wasm-clang/shared.js
