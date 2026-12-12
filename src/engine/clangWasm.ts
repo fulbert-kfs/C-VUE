@@ -8,6 +8,9 @@ export interface ClangRunResult {
 interface WorkerRequest {
   id: number;
   source: string;
+  stdin?: string;
+  files?: Record<string, string>;
+  filename?: string;
 }
 
 interface WorkerResponse {
@@ -48,15 +51,24 @@ function getWorker(): Worker {
   return worker;
 }
 
-export function compileAndRunClangWasm(source: string, onProgress?: (m: string) => void): Promise<ClangRunResult> {
+export interface ClangRunOptions {
+  stdin?: string;
+  files?: Record<string, string>;
+  filename?: string;
+  onProgress?: (m: string) => void;
+}
+
+export function compileAndRunClangWasm(source: string, options: ClangRunOptions = {}): Promise<ClangRunResult> {
   const id = ++nextId;
   const w = getWorker();
   return new Promise<ClangRunResult>((resolve, reject) => {
-    pending.set(id, { resolve, reject, onProgress });
-    w.postMessage({ id, source } satisfies WorkerRequest);
+    pending.set(id, { resolve, reject, onProgress: options.onProgress });
+    w.postMessage({
+      id,
+      source,
+      stdin: options.stdin ?? '',
+      files: options.files ?? {},
+      filename: options.filename ?? 'main.c',
+    } satisfies WorkerRequest);
   });
-}
-
-export function warmClangWasm(): void {
-  // no-op for now; worker lazy loads on first request
 }

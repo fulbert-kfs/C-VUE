@@ -1,6 +1,12 @@
 /// <reference lib="webworker" />
 
-interface WorkerRequest { id: number; source: string }
+interface WorkerRequest {
+  id: number;
+  source: string;
+  stdin?: string;
+  files?: Record<string, string>;
+  filename?: string;
+}
 interface ClangRunResult { ok: boolean; stdout: string; stderr: string; exitCode: number }
 interface WorkerResponse { id: number; result?: ClangRunResult; error?: string; progress?: string }
 
@@ -10,6 +16,9 @@ const CDN = 'https://binji.github.io/wasm-clang';
 type MemFS = {
   addFile(path: string, contents: Uint8Array | string): void;
   getFileContents(path: string): Uint8Array;
+  hostWrite: (s: string) => void;
+  stdinStr: string;
+  stdinStrPos: number;
 };
 
 type APIType = {
@@ -80,17 +89,33 @@ async function getApi(onProgress: (m: string) => void): Promise<{ api: APIType; 
   return apiPromise;
 }
 
-async function compileAndRunC(api: APIType, stdout: string[], source: string): Promise<ClangRunResult> {
+async function compileAndRunC(
+  api: APIType,
+  stdout: string[],
+  source: string,
+  files: Record<string, string>,
+  stdin: string,
+  filename: string,
+): Promise<ClangRunResult> {
   stdout.length = 0;
-  const input = 'main.c';
+  await api.ready;
+
+  // Write project files into memfs so local #include "..." works.
+  for (const [name, content] of Object.entries(files)) {
+    api.memfs.addFile(name, content);
+  }
+  // Ensure the entry source is present under the expected name.
+  api.memfs.addFile(filename, source);
+
+  // Configure stdin for the executed program.
+  api.memfs.stdinStr = stdin;
+  api.memfs.stdinStrPos = 0;
+
+  const input = filename;
   const obj = 'main.o';
   const wasm = 'main.wasm';
 
-  await api.ready;
-  api.memfs.addFile(input, source);
-
   const clang = await api.getModule('clang');
-  // Compile C (not C++).
   const commonArgs = [
     '-disable-free',
     '-isysroot', '/',
@@ -101,7 +126,6 @@ async function compileAndRunC(api: APIType, stdout: string[], source: string): P
   ];
   await api.run(clang, 'clang', '-cc1', '-emit-obj', ...commonArgs, '-O0', '-o', obj, '-x', 'c', input);
 
-  // Check if object was produced; if compile failed, run() still returns but no obj.
   let hasObj = false;
   try {
     api.memfs.getFileContents(obj);
@@ -119,21 +143,29 @@ async function compileAndRunC(api: APIType, stdout: string[], source: string): P
   const wasmBytes = api.memfs.getFileContents(wasm);
   const testMod = await WebAssembly.compile(wasmBytes.buffer as ArrayBuffer);
 
+  // Reset stdin for the actual program run.
+  api.memfs.stdinStr = stdin;
+  api.memfs.stdinStrPos = 0;
   stdout.length = 0;
-  const stillRunning = await api.run(testMod, wasm);
-  // stillRunning is an App instance when program keeps running; we just take output.
-  void stillRunning;
-  const out = stdout.join('');
-  return { ok: true, stdout: out, stderr: '', exitCode: 0 };
+
+  try {
+    await api.run(testMod, wasm);
+    const out = stdout.join('');
+    return { ok: true, stdout: out, stderr: '', exitCode: 0 };
+  } catch (e) {
+    const out = stdout.join('');
+    const message = e instanceof Error ? e.message : String(e);
+    return { ok: false, stdout: out, stderr: out || message, exitCode: 1 };
+  }
 }
 
 ctx.onmessage = async (event: MessageEvent<WorkerRequest>) => {
-  const { id, source } = event.data;
+  const { id, source, stdin = '', files = {}, filename = 'main.c' } = event.data;
   const progress = (m: string) => ctx.postMessage({ id, progress: m } satisfies WorkerResponse);
   try {
     const { api, stdout } = await getApi(progress);
     progress('Compilation avec clang…');
-    const result = await compileAndRunC(api, stdout, source);
+    const result = await compileAndRunC(api, stdout, source, files, stdin, filename);
     ctx.postMessage({ id, result } satisfies WorkerResponse);
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);

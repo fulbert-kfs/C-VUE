@@ -863,7 +863,12 @@ export default function App() {
     setClangStatus('running');
     setClangMessage('Préparation de Clang/LLVM WebAssembly…');
     try {
-      const result = await checkWithClangWasm(code, projectFiles, (m) => setClangMessage(m));
+      const result = await checkWithClangWasm(code, {
+        files: projectFiles,
+        stdin: programInput,
+        filename: activeFile?.name ?? 'main.c',
+        onProgress: (m) => setClangMessage(m),
+      });
       const details = [result.stderr, result.stdout].filter(Boolean).join('\n\n').trim();
       if (result.ok) {
         setClangStatus('ok');
@@ -880,7 +885,7 @@ export default function App() {
       setClangMessage(message);
       setToast('Clang WASM indisponible.');
     }
-  }, [code, projectFiles]);
+  }, [code, projectFiles, programInput, activeFile?.name]);
 
   const handleMenuAction = useCallback((action: MenuAction) => {
     switch (action) {

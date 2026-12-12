@@ -63,36 +63,34 @@ export async function checkWithGcc(source: string, files: Record<string, string>
   return localCheck(source, files, stdin);
 }
 
+export interface ClangWasmOptions {
+  files?: Record<string, string>;
+  stdin?: string;
+  filename?: string;
+  onProgress?: (message: string) => void;
+}
+
 /**
  * Compilation/exécution réelle avec Clang/LLVM en WebAssembly (côté client).
  * Les binaires sont téléchargés à la demande depuis un CDN statique puis mis en cache par le navigateur.
- * Aucun serveur applicatif.
+ * Aucun serveur applicatif. Supporte multi-fichiers (memfs) et stdin.
  */
 export async function checkWithClangWasm(
   source: string,
-  files: Record<string, string> = {},
-  onProgress?: (message: string) => void,
+  options: ClangWasmOptions = {},
 ): Promise<CompilerResult> {
-  if (Object.keys(files).length > 0) {
-    // Multi-file: merge local includes into one source for the wasm compiler.
-    const { parse } = await import('./parser');
-    // parse() resolves includes; but we need merged source. Reuse local check for multi-file for now.
-    try {
-      parse(source, files);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      const line = (error as { line?: number }).line;
-      return { ok: false, stdout: '', stderr: line ? `ligne ${line}: ${message}` : message, exitCode: 1, provider: 'Clang WASM (pré-traitement)' };
-    }
-    // Fall back: run through local merged path by using the interpreter's view; simplest is to report.
-    onProgress?.('Multi-fichiers: vérification locale (le compilateur WASM mono-fichier sera étendu ensuite).');
-    const local = await localCheck(source, files);
-    return { ...local, provider: 'Vérification locale (multi-fichiers)' };
-  }
+  const files = options.files ?? {};
+  const stdin = options.stdin ?? '';
+  const filename = options.filename ?? 'main.c';
 
   try {
     const { compileAndRunClangWasm } = await import('./clangWasm');
-    const result = await compileAndRunClangWasm(source, onProgress);
+    const result = await compileAndRunClangWasm(source, {
+      stdin,
+      files,
+      filename,
+      onProgress: options.onProgress,
+    });
     return {
       ok: result.ok,
       stdout: result.stdout,
