@@ -542,6 +542,48 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
     }
   }
 
+  // Garder visibles les cellules du tas (ex. libérées) qui ne sont plus atteintes
+  // par un pointeur, afin que l'utilisateur voie l'état mémoire réel (liste après free).
+  const orphanHeap = Array.from(cells.values()).filter((c) => c.region === 'heap' && !positions.has(c.id));
+  const orphanListIds = new Set(orphanHeap.filter((c) => graphKind(c) === 'list').map((c) => c.id));
+  const pointed = new Set<string>();
+  for (const id of orphanListIds) {
+    const next = nextCellId(cells.get(id), orphanListIds);
+    if (next) pointed.add(next);
+  }
+  const heads = orphanHeap.filter((c) => orphanListIds.has(c.id) && !pointed.has(c.id)).map((c) => c.id);
+  const laidOut = new Set<string>();
+  let orphanRowY = nonListY;
+  let orphanChain: string | null = null;
+  for (const head of heads) {
+    let cursor: string | null = head;
+    let col = 0;
+    const rowY = orphanRowY;
+    const parts: string[] = [];
+    while (cursor && orphanListIds.has(cursor) && !laidOut.has(cursor) && !positions.has(cursor)) {
+      laidOut.add(cursor);
+      const cell = cells.get(cursor)!;
+      const x = 210 + col * COLUMN_SPACING;
+      positions.set(cursor, { x, y: rowY });
+      placed.push(makeCellNode(cell, x, rowY, cells, changed, names));
+      const value = slotEntries(cell).find((entry) => entry.key === 'value');
+      const pointer = asPointer(cell.slots.next);
+      const nextLabel = pointer?.cellId == null ? 'NULL' : (orphanListIds.has(pointer.cellId) ? 'next' : pointerText(pointer, cells));
+      parts.push(`[${value ? slotText(value.value, cells) : '?'}|${nextLabel}]`);
+      col += 1;
+      cursor = pointer?.cellId ?? null;
+    }
+    if (col > 0) {
+      orphanRowY += ROW_SPACING;
+      if (!orphanChain) orphanChain = parts.join(' -> ');
+      if (dominantKind === 'empty') dominantKind = 'list';
+    }
+  }
+  for (const c of orphanHeap) {
+    if (positions.has(c.id)) continue;
+    placeFresh(c.id);
+  }
+
   const reserved: VisualNode[] = Array.from(positions.entries()).flatMap(([id, position]) => {
     const cell = cells.get(id);
     return cell ? [makeCellNode(cell, position.x, position.y, cells, changed, names)] : [];
@@ -666,13 +708,15 @@ export function buildVisualScene(step: StepSnapshot): VisualScene {
   const width = Math.max(760, ...nodes.map((node) => node.x + node.width + 80));
   const height = Math.max(410, ...nodes.map((node) => node.y + node.height + 76));
 
+  const finalChain = chain ?? orphanChain ?? undefined;
+  const finalKind = dominantKind === 'empty' && finalChain ? 'list' : dominantKind;
   return {
-    kind: dominantKind,
+    kind: finalKind,
     nodes,
     edges,
     width,
     height,
-    summary: summaryFor(dominantKind, roots.length),
-    chain: chain ?? undefined,
+    summary: summaryFor(finalKind, roots.length),
+    chain: finalChain,
   };
 }
